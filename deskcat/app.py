@@ -62,6 +62,8 @@ class DeskCat:
         self.last_topmost = 0.0
         self.cache = OrderedDict()
         self.save_failed = False                      # last settings save failed (UI may show it)
+        self.input = input_poll.PollInputSource()     # side-effect free; DeskCat.start() may swap in raw input
+        self.input.labels_enabled = self.cfg["letters"]
 
         self.critter = Critter(self)
         self.build_menu()
@@ -92,6 +94,7 @@ class DeskCat:
         cx, by = self.x + self.win_size()[0] / 2, self.y + self.win_size()[1]
         self.cfg.update(coat=self.v_coat.get(), size=self.v_size.get(), desk=self.v_desk.get(),
                         letters=self.v_letters.get(), green=self.v_green.get())
+        self.input.labels_enabled = self.cfg["letters"]
         self.k = SIZES[self.cfg["size"]]
         w, h = self.win_size()
         self.x, self.y = int(cx - w / 2), int(by - h)          # keep the desk anchored when resizing
@@ -119,6 +122,7 @@ class DeskCat:
             self.save()
         finally:
             self.set_active(False)
+            self.input.stop()
             self.root.destroy()
 
     # ---------------------------------------------------------- mouse on the cat
@@ -153,7 +157,8 @@ class DeskCat:
 
     # ---------------------------------------------------------- input (input_poll.py)
     def poll(self, now):
-        return input_poll.poll(self, now)
+        """Bench seam (name kept): drain the input source and apply its events to the app state."""
+        return input_poll.apply_events_legacy(self, self.input.drain(now, self.cursor), now)
 
     # ---------------------------------------------------------- state -> picture (behaviour.py, render.py)
     def state(self, now):

@@ -46,6 +46,7 @@ def main():
         app.root.mainloop()
     finally:
         app.set_active(False)                                         # release the 1 ms timer
+        app.input.stop()                                              # raw input thread, if any
 
 
 if __name__ == "__main__":

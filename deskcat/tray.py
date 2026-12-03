@@ -9,6 +9,8 @@ on the Tk thread from ``pump()``). Nothing here runs on the host thread.
     tray.set_icon()       # coat changed (icon) / paused or hidden changed (tooltip)
     tray.stop()           # quit and main()'s finally: removes the icon
 
+Tooltip: "Desk Cat", plus " (hidden)" or " (paused)", plus " (settings not saved)" after a failed save.
+
 Events: left click / keyboard select and a second app launch ("activate") open the settings window;
 right click / menu key opens the styled popup at the anchor point; "display", "workarea", "theme" and
 "endsession" go to ``on_system(kind, x, y)``; "display"/"theme" also re-render the icon (DPI or taskbar
@@ -74,11 +76,14 @@ class Tray:
 
     # ------------------------------------------------------------------ helpers
     def tip(self):
+        tip = TIP
         if self.ctl.is_hidden():
-            return TIP + " (hidden)"
-        if self.ctl.is_paused():
-            return TIP + " (paused)"
-        return TIP
+            tip += " (hidden)"
+        elif self.ctl.is_paused():
+            tip += " (paused)"
+        if not self.ctl.last_save_ok():
+            tip += " (settings not saved)"
+        return tip
 
     def _icon(self):
         return self.icon_fn(win32.tray_icon_size())

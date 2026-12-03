@@ -20,6 +20,10 @@ HIDE_CHECK_S = 1.0                     # while hidden: how often the timed hide 
 SAVE_DEBOUNCE_MS = 400                 # nap slider: save once it stops moving
 
 
+def _no_wake():
+    return None
+
+
 class DeskCat:
     def __init__(self):
         self.cfg = load_cfg()
@@ -93,10 +97,14 @@ class DeskCat:
         self._sync_labels()
         if self.input.failure:
             print("input: raw input unavailable, polling instead:", self.input.failure, file=sys.stderr)
-        self.tray = tray_mod.Tray(self, wake, self.head_icon, root=self.root, on_system=self.on_system_event)
+        # The tray/watcher threads must not use the Waker: a cross-thread root.after blocks until the Tk
+        # thread serves it, and the Tk thread is inside host.start() waiting for that same thread (a 2 s
+        # deadlock that dropped the tray). Their events are pumped by poll() on every tick (<= 16.7 ms).
+        host_wake = _no_wake
+        self.tray = tray_mod.Tray(self, host_wake, self.head_icon, root=self.root, on_system=self.on_system_event)
         if not self.tray.start():                     # no tray (Explorer missing): app keeps running, and
             self.tray = None                          # a watcher still delivers display/activate events
-            self.watcher = win32.DisplayWatcher(self._on_host_event, wake)
+            self.watcher = win32.DisplayWatcher(self._on_host_event, host_wake)
             if not self.watcher.start():
                 self.watcher = None
         self._apply_hidden(time.time())

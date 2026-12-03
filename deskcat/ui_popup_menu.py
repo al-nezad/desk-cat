@@ -168,6 +168,7 @@ class PopupMenu:
                            remove=win32.WS_EX_APPWINDOW)
         self.win = win32.LayeredWindow(self.hwnd)
         self.top.deiconify()
+        win32.reassert_topmost([self.hwnd])          # the WS_EX_TOPMOST bit alone is ignored: above the cat
         self.win.show(self.img, *self.origin)
         for seq, fn in (("<Motion>", self._motion), ("<Leave>", self._leave), ("<ButtonRelease-1>", self._click),
                         ("<ButtonRelease-3>", self._click), ("<Key>", self._key), ("<FocusOut>", self._focus_out)):
@@ -229,6 +230,7 @@ class PopupMenu:
         if time.perf_counter() - self.opened_at > 0.3 and win32.foreground_window() != self.hwnd:
             self.close()
             return
+        win32.reassert_topmost([self.hwnd])          # the cat re-asserts topmost every 2 s; stay above it
         self._poll_job = self.top.after(150, self._poll)
 
     def choose(self, i):

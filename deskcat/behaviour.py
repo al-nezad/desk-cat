@@ -30,6 +30,7 @@ Tuning:
 import math
 from dataclasses import dataclass
 
+from .config import HIDE_MAX_AHEAD
 from .geometry import HEAD
 from .timing import CAT_BLINK, FRAME, TAIL_BURST, in_window
 
@@ -186,14 +187,23 @@ def hide_for(host, seconds, wall):
     host.drag = None
 
 
-def is_hidden(host, wall):
+def _deadline(host, wall):
+    """hidden_until, or `wall` (= expired) when a timed deadline lies more than HIDE_MAX_AHEAD ahead: the
+    wall clock went back after hide_for (manual change, bad NTP step). Same guard as config on load."""
     hu = getattr(host, "hidden_until", None)
+    if hu is not None and math.isfinite(hu) and hu - wall > HIDE_MAX_AHEAD:
+        return wall
+    return hu
+
+
+def is_hidden(host, wall):
+    hu = _deadline(host, wall)
     return hu is not None and wall < hu
 
 
 def hide_expired(host, wall):
-    """True once a timed hide has run out (the app then calls unhide)."""
-    hu = getattr(host, "hidden_until", None)
+    """True once a timed hide has run out, or its deadline became implausible (the app then calls unhide)."""
+    hu = _deadline(host, wall)
     return hu is not None and wall >= hu
 
 
@@ -449,8 +459,10 @@ def wag(host, now, idle):
 def animating(host, now, wall=None):
     """True while anything on screen can change. Never while hidden (`wall` = time.time(); without it
     any hidden_until counts as hidden)."""
-    hu = getattr(host, "hidden_until", None)
-    if hu is not None and (wall is None or wall < hu):
+    if wall is None:
+        if getattr(host, "hidden_until", None) is not None:
+            return False
+    elif is_hidden(host, wall):
         return False
     idle = now - host.last_input
     beh = getattr(host, "beh", None)

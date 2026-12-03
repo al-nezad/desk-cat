@@ -388,6 +388,24 @@ class Hide(unittest.TestCase):
         self.assertEqual((h.critter.px, h.critter.py), h.critter.home())
         self.assertEqual(h.last_input, sim.now)
 
+    def test_wall_clock_going_back_ends_a_timed_hide(self):
+        """QA F1: hide_for(3600), then the wall clock is set back a day: not hidden for 25 h."""
+        h = Host()
+        wall = 1_700_000_000.0
+        B.hide_for(h, 3600, wall)
+        self.assertTrue(B.is_hidden(h, wall + 3599))
+        self.assertFalse(B.hide_expired(h, wall + 3599))
+        back = wall - 86400.0                                   # fake wall clock: one day back
+        self.assertFalse(B.is_hidden(h, back))
+        self.assertTrue(B.hide_expired(h, back))
+        self.assertTrue(B.animating(h, 1000.0, back))           # renderer not kept asleep by the stale deadline
+        self.assertFalse(B.animating(h, 1000.0, wall + 10))     # a real hide still stops it
+        self.assertFalse(B.is_hidden(h, wall - (B.HIDE_MAX_AHEAD - 3600) - 1))      # 1 s past the guard
+        self.assertTrue(B.is_hidden(h, wall - (B.HIDE_MAX_AHEAD - 3600)))           # exactly at the guard
+        B.hide_for(h, None, wall)                               # indefinite hide: no guard
+        self.assertTrue(B.is_hidden(h, back))
+        self.assertFalse(B.hide_expired(h, back))
+
     def test_hidden_ignores_input(self):
         h = Host()
         sim = Sim(h)

@@ -53,6 +53,9 @@ class SetSettings(ControllerCase):
                 n = len(seen)
                 app.set_settings(**{key: value})
                 self.assertEqual(app.settings()[key], value)
+                if key == "nap_after" and callable(getattr(app, "_save_now", None)):
+                    self.assertNotEqual(saved().get(key), value, "nap_after must be debounced, not saved at once")
+                    app._save_now()                       # flush the pending debounced save (I-1)
                 self.assertEqual(saved()[key], value, "not saved to settings.json")
                 self.assertEqual(len(seen), n + 1, "subscriber not notified exactly once")
                 self.assertEqual(seen[-1][key], value)
@@ -60,6 +63,44 @@ class SetSettings(ControllerCase):
         self.assertEqual(app.k, config.SIZES["Big"])
         if hasattr(app, "input"):
             self.assertTrue(app.input.labels_enabled)
+
+    def test_nap_slider_saves_are_debounced(self):
+        app = self.app
+        if not callable(getattr(app, "_save_soon", None)):
+            self.skipTest("no debounced save (before I-1)")
+        before = saved().get("nap_after")
+        jobs = []
+        real_after = app.root.after
+        app.root.after = lambda ms, fn=None, *a: jobs.append((ms, fn)) or real_after(ms, fn, *a) if fn else real_after(ms)
+        try:
+            for v in (60, 75, 90, 120):                   # a slider drag
+                app.set_settings(nap_after=v)
+        finally:
+            del app.root.after
+        self.assertEqual(saved().get("nap_after"), before, "a slider drag saved before it settled")
+        self.assertEqual(len(jobs), 4)
+        self.assertTrue(all(ms >= 300 for ms, _ in jobs), jobs)
+        self.assertIsNotNone(app._save_job)
+        app._save_now()
+        self.assertEqual(saved()["nap_after"], 120)
+        self.assertIsNone(app._save_job)
+
+    def test_other_keys_still_save_immediately_and_include_pending_nap(self):
+        app = self.app
+        if not callable(getattr(app, "_save_soon", None)):
+            self.skipTest("no debounced save (before I-1)")
+        app.set_settings(nap_after=200)
+        app.set_settings(coat="gold")                     # immediate full save also carries the nap value
+        self.assertEqual((saved()["coat"], saved()["nap_after"]), ("gold", 200))
+
+    def test_quit_flushes_pending_nap(self):
+        app = self.app
+        if not callable(getattr(app, "_save_soon", None)):
+            self.skipTest("no debounced save (before I-1)")
+        app.set_settings(nap_after=150)
+        with helpers.capture_stderr():
+            app.quit()
+        self.assertEqual(saved()["nap_after"], 150)
 
     def test_letters_off_disables_labels_at_the_source(self):
         if not hasattr(self.app, "input"):

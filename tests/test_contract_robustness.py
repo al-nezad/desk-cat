@@ -1,9 +1,9 @@
 """Robustness contract (QA report 09: P1-P4; PHASE2_DECISIONS 12 + 13).
 
-Tests decorated @unittest.expectedFailure document bugs in the current code. When Architecture
-(config.py: validation, BOM, atomic save) or Animation (scheduler.py: throwing frame advances the
-deadline) or the lead (app.py: save failures never break drag/quit) land a fix, the test reports
-"unexpected success" and the run fails on purpose: then delete the decorator so it guards the fix.
+Config validation/BOM/atomic save (Architecture, f6edb81) and save failures on drag/quit (lead,
+275c4ab) are fixed; those tests now guard the fixes. Still @unittest.expectedFailure: the throwing-frame
+spin (Animation, scheduler.py). When that fix lands the test reports "unexpected success" and the run
+fails on purpose: then delete its decorator.
 Everything here is headless: temp APPDATA, withdrawn windows, winmm stubbed, no input injection.
 """
 import json
@@ -69,44 +69,34 @@ class SettingsLoad(unittest.TestCase):
         self.assertEqual(self.load({"future_key": [1, 2]})["future_key"], [1, 2])
 
     # --- known bugs (P2): flip when config.py validates per key ---
-    @unittest.expectedFailure
     def test_y_null_with_x_set(self):
         self.assertEqual(valid_settings(self.load({"x": 100, "y": None})), [])
 
-    @unittest.expectedFailure
     def test_x_as_string(self):
         self.assertEqual(valid_settings(self.load({"x": "100", "y": 5})), [])
 
-    @unittest.expectedFailure
     def test_size_unhashable(self):
         self.assertEqual(valid_settings(self.load({"size": ["Big"]})), [])
 
-    @unittest.expectedFailure
     def test_unknown_coat(self):
         self.assertEqual(valid_settings(self.load({"coat": "black"})), [])
 
-    @unittest.expectedFailure
     def test_unknown_desk(self):
         self.assertEqual(valid_settings(self.load({"desk": "wood"})), [])
 
-    @unittest.expectedFailure
     def test_nap_after_string(self):
         self.assertEqual(valid_settings(self.load({"nap_after": "45"})), [])
 
-    @unittest.expectedFailure
     def test_nap_after_not_positive(self):
         self.assertEqual(valid_settings(self.load({"nap_after": -5})), [])
 
-    @unittest.expectedFailure
     def test_letters_not_bool(self):
         self.assertEqual(valid_settings(self.load({"letters": "maybe"})), [])
 
-    @unittest.expectedFailure
     def test_bad_value_keeps_other_keys(self):
         cfg = self.load({"coat": "gold", "size": 7})
         self.assertEqual((cfg["coat"], cfg["size"]), ("gold", config.DEFAULTS["size"]))
 
-    @unittest.expectedFailure
     def test_utf8_bom_is_tolerated(self):
         helpers.write_settings(b"\xef\xbb\xbf" + json.dumps({"coat": "gold", "x": 5, "y": 6}).encode())
         cfg = config.load_cfg()
@@ -120,7 +110,6 @@ class SettingsSave(unittest.TestCase):
     def tearDown(self):
         helpers.write_settings(None)
 
-    @unittest.expectedFailure
     def test_interrupted_save_leaves_valid_json(self):
         """P3: a save that fails half-way must not leave a truncated settings.json (temp + os.replace)."""
         config.save_cfg(dict(config.DEFAULTS, coat="gold"))
@@ -162,27 +151,21 @@ class StartupWithBadSettings(unittest.TestCase):
     def test_garbage_file_starts(self):
         self.start_and_draw("{not json")
 
-    @unittest.expectedFailure
     def test_y_null_starts(self):
         self.start_and_draw({"x": 100, "y": None})
 
-    @unittest.expectedFailure
     def test_x_string_starts(self):
         self.start_and_draw({"x": "100", "y": 5})
 
-    @unittest.expectedFailure
     def test_size_list_starts(self):
         self.start_and_draw({"size": ["Big"]})
 
-    @unittest.expectedFailure
     def test_unknown_coat_draws(self):
         self.start_and_draw({"coat": "black"})
 
-    @unittest.expectedFailure
     def test_unknown_desk_draws(self):
         self.start_and_draw({"desk": "wood"})
 
-    @unittest.expectedFailure
     def test_nap_after_string_draws(self):
         self.start_and_draw({"nap_after": "45"})
 
@@ -193,7 +176,6 @@ class SaveFailures(unittest.TestCase):
     def tearDown(self):
         helpers.write_settings(None)
 
-    @unittest.expectedFailure
     def test_drag_release_with_failing_save_clears_drag(self):
         with helpers.headless_app(settings=None) as app, helpers.capture_stderr():
             app.drag = (10, 10, 0, 0, True)                 # a real drag (moved past the 4 px threshold)
@@ -205,7 +187,6 @@ class SaveFailures(unittest.TestCase):
                     app.drag = None
             self.assertIsNone(stuck, "drag stays set: renderer never sleeps, mouse never chases again")
 
-    @unittest.expectedFailure
     def test_quit_with_failing_save_still_quits(self):
         with helpers.headless_app(settings=None) as app, helpers.capture_stderr():
             app.set_active(True)

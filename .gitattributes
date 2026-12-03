@@ -1,3 +1,4 @@
 # Keep every file byte-for-byte as committed (the app sources are hash-checked against
 # MANIFEST.sha256 in the stable checkpoint). No line-ending conversion.
 * -text
+# Convention (applied by hand, no conversion on checkout): LF everywhere except *.bat (CRLF for cmd).

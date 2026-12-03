@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read          # only the release job gets write access
 
 # One release at a time, in push order, so two pushes never get the same version number.
 concurrency:
@@ -47,10 +47,23 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Install build tools
         run: python -m pip install "pillow==$env:PILLOW_VERSION" "pyinstaller==$env:PYINSTALLER_VERSION"
+      - name: Compile check (warnings are errors)
+        run: >
+          python -W error -c "import glob, os, py_compile, tempfile;
+          d = tempfile.mkdtemp();
+          files = ['desk_cat.pyw', 'catart.py'] + glob.glob('deskcat/*.py') + glob.glob('tests/*.py');
+          [py_compile.compile(f, cfile=os.path.join(d, '%d.pyc' % i), doraise=True) for i, f in enumerate(files)];
+          print('compiled', len(files), 'files')"
+      - name: Unit tests + golden frames (headless)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python tests/run_all.py
+      - name: Stamp version
+        run: Set-Content -Encoding utf8 deskcat\_version.py "__version__ = `"$env:VERSION`""
       - name: Build exe
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --name DeskCat
-          --exclude-module numpy desk_cat.pyw
+          --add-data "assets;assets" --exclude-module numpy desk_cat.pyw
       - name: Smoke test (cat window must appear)
         run: python packaging/smoke_test_windows.py "$PWD\dist\DeskCat.exe"
       - name: Rename
@@ -73,11 +86,13 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Install build tools
         run: python -m pip install "pillow==$PILLOW_VERSION" "pyinstaller==$PYINSTALLER_VERSION"
+      - name: Stamp version
+        run: echo "__version__ = \"$VERSION\"" > deskcat/_version.py
       - name: Build app bundle
         run: >
           pyinstaller --noconfirm --clean --windowed --name "Desk Cat"
           --osx-bundle-identifier io.github.al-nezad.deskcat
-          --exclude-module numpy desk_cat.pyw
+          --add-data "assets:assets" --exclude-module numpy desk_cat.pyw
       - name: Build DMG
         run: |
           ARCH="$(uname -m)"
@@ -105,10 +120,12 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Install build tools
         run: python -m pip install "pillow==$PILLOW_VERSION" "pyinstaller==$PYINSTALLER_VERSION"
+      - name: Stamp version
+        run: echo "__version__ = \"$VERSION\"" > deskcat/_version.py
       - name: Build binary
         run: >
           pyinstaller --noconfirm --clean --onefile --name desk-cat
-          --exclude-module numpy desk_cat.pyw
+          --add-data "assets:assets" --exclude-module numpy desk_cat.pyw
       - name: Build .deb
         run: |
           bash packaging/build_deb.sh "$VERSION" dist/desk-cat \
@@ -122,6 +139,8 @@ jobs:
   release:
     needs: [version, windows, macos, linux]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
       GH_TOKEN: ${{ github.token }}

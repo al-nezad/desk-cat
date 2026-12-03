@@ -223,6 +223,9 @@ class DeskCat:
         """Letters leave the input source only when shown: letters on, not paused, not hidden."""
         self.input.labels_enabled = bool(self.cfg["letters"]) and not self.paused and self._shown
 
+    def has_tray(self):
+        return self.tray is not None
+
     def last_save_ok(self):
         return not self.save_failed
 

@@ -735,6 +735,12 @@ class DeskCat:
         D = A.DESKS[desk]
         c.rrect(276, 1308, 934, 1458, 20, D["case"])
         c.rrect(276, 1440, 934, 1458, 8, tuple(int(v * 0.75) for v in D["case"]))
+
+        # The keyboard faces the cat, so from the viewer's side the key layout is rotated 180°:
+        # the space bar sits at the top edge, under the cat's paws (as in the promo reel).
+        def key(x0, y0, x1, y1, r, col):
+            c.rrect(294 + 916 - x1, 1320 + 1438 - y1, 294 + 916 - x0, 1320 + 1438 - y0, r, col)
+
         for r, (y, n) in enumerate([(1320, 15), (1347, 15), (1374, 14), (1401, 14)]):
             kw = (916 - 294 - (n - 1) * 5) / n
             for k in range(n):
@@ -744,10 +750,10 @@ class DeskCat:
                     col = D["mod"]
                 if (r, k) in ((0, 0), (2, 0), (3, n - 1)):
                     col = D["acc"]
-                c.rrect(kx, y, kx + kw, y + 22, 5, col)
-        c.rrect(294, 1428, 380, 1438, 4, D["mod"])
-        c.rrect(386, 1428, 820, 1438, 4, D["key"])
-        c.rrect(826, 1428, 916, 1438, 4, D["mod"])
+                key(kx, y, kx + kw, y + 22, 5, col)
+        key(294, 1428, 380, 1438, 4, D["mod"])
+        key(386, 1428, 820, 1438, 4, D["key"])
+        key(826, 1428, 916, 1438, 4, D["mod"])
 
     def render(self, S, now):
         w, h = self.win_size()

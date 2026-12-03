@@ -154,7 +154,9 @@ nose, whiskers; per frame) → keyboard (cached) → paws → effects layer (key
     silhouette, an outline pass, coat patches clipped through an "L" mask, inner ears and arm
     lines.
   - Keyboard key: `(desk, k)`. The keyboard has 62 rounded keycaps and was the biggest cost
-    before caching.
+    before caching. The keyboard faces the cat, so its key layout is drawn rotated 180° from the
+    viewer's side: space bar at the top edge under the paws, as in the promo reel (v1.0.2;
+    earlier versions had it at the bottom).
 - **Effects layer:** fading items go on a separate transparent layer and are alpha-composited.
   `ImageDraw` on RGBA overwrites alpha instead of blending, so drawing them directly punched
   holes in the cat.

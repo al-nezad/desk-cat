@@ -84,8 +84,9 @@ class TestStartup(unittest.TestCase):
         open(exe, "wb").close()
         self.assertEqual(startup.apply(True, "x", lnk=self.lnk, frozen=True, executable=exe), (True, None))
         tgt, arg, wd = startup.read_shortcut(self.lnk)
-        self.assertEqual((os.path.normcase(tgt), arg, os.path.normcase(wd)),
-                         (os.path.normcase(exe), "", os.path.normcase(os.path.dirname(exe))))
+        self.assertEqual(arg, "")
+        self.assertTrue(startup.same_path(tgt, exe), (tgt, exe))                  # 8.3 names on CI runners
+        self.assertTrue(startup.same_path(wd, os.path.dirname(exe)), (wd, exe))
         moved = os.path.join(TMP, "elsewhere", "DeskCat.exe")
         self.assertFalse(startup.is_current("x", lnk=self.lnk, frozen=True, executable=moved))
         self.assertTrue(startup.is_current("x", lnk=self.lnk, frozen=True, executable=exe))

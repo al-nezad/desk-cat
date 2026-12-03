@@ -166,4 +166,10 @@ def is_current(entry=None, lnk=None, frozen=None, executable=None):
     if cur is None:
         return False
     tgt, arg, _ = shortcut_spec(entry, frozen, executable)
-    return os.path.normcase(cur[0]) == os.path.normcase(tgt) and cur[1] == arg
+    return same_path(cur[0], tgt) and cur[1] == arg
+
+
+def same_path(a, b):
+    """Path equality that survives case, separators and 8.3 short names (RUNNER~1 vs runneradmin)."""
+    norm = lambda p: os.path.normcase(os.path.realpath(p))                       # noqa: E731
+    return norm(a) == norm(b)

@@ -6,8 +6,10 @@ Guarantees (PHASE2_DECISIONS section 12):
 - A UTF-8 BOM (Notepad) or a UTF-16 BOM is tolerated.
 - An unparsable file (truncated, empty, not a JSON object) is renamed to `settings.json.bad-<timestamp>`
   before defaults are used, so the user's file is never silently overwritten.
-- `save_cfg(cfg)` is atomic (temp file in the same folder, fsync, `os.replace`). It returns True/False
-  and never raises, so a failed save cannot break the UI or the frame loop.
+- `save_cfg(cfg)` is atomic (temp file in the same folder, fsync, `os.replace`, retried for up to 0.2 s while
+  another process briefly locks settings.json). It returns True/False and never raises, so a failed save
+  cannot break the UI or the frame loop.
+- Loading removes `settings.*.tmp` files older than 60 s that a crash during a save left behind.
 - Importing this module has no side effects (no file or folder is created or read).
 
 Paths are module globals read at call time, so tests can patch `CFG_DIR` and `CFG` together.
@@ -38,6 +40,10 @@ POS_LIMIT = 1_000_000                      # |x|, |y| beyond this are treated as
 HIDE_MAX_AHEAD = 3600 + 60                 # "hide for 1 hour" + clock-skew slack, in wall-clock seconds
 HIDDEN_FOREVER = -1                        # in-memory only: indefinite hide is never persisted
 INPUT_BACKENDS = {"raw": "raw", "rawinput": "raw", "poll": "poll", "polling": "poll"}
+TMP_PREFIX, TMP_SUFFIX = "settings.", ".tmp"  # save_cfg's temp files (tempfile.mkstemp in CFG_DIR)
+STALE_TMP_AGE = 60.0                       # s; older temp files are leftovers of a crash during a save
+REPLACE_RETRY_DELAYS = (0.01, 0.02, 0.04, 0.06, 0.07)   # s, 0.2 s in total: AV/indexer locks on settings.json
+_sleep = time.sleep                        # module attribute so tests can patch it
 
 
 # ------------------------------------------------------------------ validation (pure)
@@ -155,11 +161,35 @@ def _backup_corrupt(path):
     return None
 
 
+def _remove_stale_temps(folder, now=None):
+    """Delete save_cfg temp files (settings.*.tmp) older than STALE_TMP_AGE in `folder`: they are left over
+    from a crash or power loss during a save. Never touches other files and never raises. Returns the
+    number of files removed."""
+    now = time.time() if now is None else now
+    removed = 0
+    try:
+        entries = list(os.scandir(folder))
+    except OSError:                                                      # no folder yet, or unreadable
+        return 0
+    for e in entries:
+        name = e.name
+        if not (name.startswith(TMP_PREFIX) and name.endswith(TMP_SUFFIX)) or name == os.path.basename(CFG):
+            continue
+        try:
+            if e.is_file(follow_symlinks=False) and now - e.stat(follow_symlinks=False).st_mtime > STALE_TMP_AGE:
+                os.remove(e.path)
+                removed += 1
+        except OSError:
+            pass
+    return removed
+
+
 def load_cfg_detailed():
     """Return (cfg, problems, backup_path). Never raises. `backup_path` is set when a corrupt file was
     moved aside. Problems are for an error log or the About page; they never contain typed keys."""
     path = CFG
     problems, backup = [], None
+    _remove_stale_temps(CFG_DIR)
     try:
         with open(path, "rb") as f:
             data = f.read()
@@ -201,6 +231,19 @@ def to_disk(cfg):
     return out
 
 
+def _replace_with_retry(src, dst):
+    """os.replace, retried on PermissionError (an antivirus scanner or the search indexer briefly holding
+    settings.json open) for at most sum(REPLACE_RETRY_DELAYS) = 0.2 s. Other errors are raised at once."""
+    for delay in REPLACE_RETRY_DELAYS + (None,):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if delay is None:
+                raise
+            _sleep(delay)
+
+
 def save_cfg(cfg):
     """Atomically write settings.json. Returns True on success, False on any failure. Never raises.
     The caller's dict is not modified."""
@@ -208,12 +251,12 @@ def save_cfg(cfg):
     try:
         text = json.dumps(to_disk(cfg), indent=2)
         os.makedirs(CFG_DIR, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix="settings.", suffix=".tmp", dir=CFG_DIR)
+        fd, tmp = tempfile.mkstemp(prefix=TMP_PREFIX, suffix=TMP_SUFFIX, dir=CFG_DIR)
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, CFG)
+        _replace_with_retry(tmp, CFG)
         tmp = None
         return True
     except Exception:

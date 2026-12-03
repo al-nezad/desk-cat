@@ -25,9 +25,15 @@ Public API (other roles' tests may rely on these names):
                                            asserts the timer is balanced afterwards
   capture_stderr()                         context manager yielding an io.StringIO
   PushRecorder                             callable stand-in for LayeredWindow.show (.calls, .last)
+  unmapped()                               context manager: Tk deiconify/lift/focus_force become recorded
+                                           no-ops (yields the call list), so code that "shows" a Toplevel
+                                           (e.g. SettingsWindow.show) runs fully but nothing is mapped
+  visible_windows() -> list[int]           visible top-level HWNDs owned by this process (should be [])
 """
 import atexit
 import contextlib
+import ctypes
+import ctypes.wintypes as wt
 import io
 import json
 import os
@@ -231,3 +237,34 @@ def capture_stderr():
 
 def now():
     return time.perf_counter()
+
+
+@contextlib.contextmanager
+def unmapped():
+    """Run code that shows Tk windows without mapping anything (and without stealing focus)."""
+    calls = []
+    patched = [(tkinter.Wm, "deiconify"), (tkinter.Wm, "wm_deiconify"), (tkinter.Misc, "lift"),
+               (tkinter.Misc, "tkraise"), (tkinter.Misc, "focus_force")]
+    saved = [(cls, name, cls.__dict__[name]) for cls, name in patched]
+    for cls, name in patched:
+        setattr(cls, name, lambda self, *a, _n=name, **kw: calls.append((_n, str(self))))
+    try:
+        yield calls
+    finally:
+        for cls, name, fn in saved:
+            setattr(cls, name, fn)
+
+
+def visible_windows():
+    user32 = ctypes.windll.user32
+    pid, found = os.getpid(), []
+    proc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def cb(h, _):
+        p = wt.DWORD()
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(h), ctypes.byref(p))
+        if p.value == pid and user32.IsWindowVisible(ctypes.c_void_p(h)):
+            found.append(h)
+        return True
+    user32.EnumWindows(proc(cb), 0)
+    return found

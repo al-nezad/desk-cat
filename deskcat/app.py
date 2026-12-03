@@ -1,15 +1,23 @@
 """DeskCat: wires the subsystems together and keeps the method facade the bench tools rely on
-(DeskCat() zero-arg; state/render/poll/tick/draw_frame/... are methods looked up at call time)."""
+(DeskCat() zero-arg and side-effect light; state/render/poll/tick/draw_frame/... are methods looked up
+at call time). DeskCat.start() (called only by main(), once mainloop runs) starts the threads: frame
+timer, raw input (if configured) and the tray. It also implements contracts.AppController for the
+settings window, the styled popup menu and the tray."""
+import sys
 import time
 import tkinter as tk
 from collections import OrderedDict
 
-from . import behaviour, input_poll, render as rendering, scheduler, startup, ui_menu
+from . import (behaviour, config, input_poll, input_raw, previews, render as rendering, scheduler, startup,
+               tray as tray_mod, ui_menu, ui_popup_menu, ui_settings, win32)
 from .config import SIZES, load_cfg, save_cfg
 from .critter import Critter
 from .geometry import RH, RW, X0, Y0
 from .win32 import (GWL_EXSTYLE, HWND_TOPMOST, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-                    WS_EX_TOPMOST, LayeredWindow, cursor_pos, last_input_tick, user32, work_area)
+                    WS_EX_TOPMOST, LayeredWindow, cursor_pos, last_input_tick, work_area)
+
+SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
+HIDE_CHECK_S = 1.0                     # while hidden: how often the timed hide is checked
 
 
 class DeskCat:
@@ -20,10 +28,10 @@ class DeskCat:
         self.root.attributes("-topmost", True)
         self.root.geometry("10x10+0+0")
         self.root.update_idletasks()
-        self.hwnd = user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
-        ex = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+        self.hwnd = win32.user32.GetParent(self.root.winfo_id()) or self.root.winfo_id()
+        ex = win32.user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
         ex = (ex | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST) & ~WS_EX_APPWINDOW
-        user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex)
+        win32.user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, ex)
         self.win = LayeredWindow(self.hwnd)
 
         self.k = SIZES.get(self.cfg["size"], SIZES["Normal"])
@@ -62,16 +70,61 @@ class DeskCat:
         self.last_topmost = 0.0
         self.cache = OrderedDict()
         self.save_failed = False                      # last settings save failed (UI may show it)
-        self.input = input_poll.PollInputSource()     # side-effect free; DeskCat.start() may swap in raw input
+        self.input = input_poll.PollInputSource()     # side-effect free; start() may swap in raw input
         self.input.labels_enabled = self.cfg["letters"]
+        self.settings_win = None
+        self.tray = None
+        self._subs = []
+        self._started = False
+        self._shown = True                            # cat + mouse windows visible (False while hidden)
+        self._last_hide_check = 0.0
 
         self.critter = Critter(self)
-        self.build_menu()
+        self.build_menu()                             # native menu: fallback only (styled popup first)
         self.root.bind("<ButtonPress-1>", self.on_press)
         self.root.bind("<B1-Motion>", self.on_drag)
         self.root.bind("<ButtonRelease-1>", self.on_release)
-        self.root.bind("<ButtonPress-3>", lambda e: self.menu.tk_popup(*cursor_pos()))
+        self.root.bind("<ButtonPress-3>", self.on_right_click)
         self.tick()
+
+    # ---------------------------------------------------------- lifecycle (main() only)
+    def start(self):
+        """Start the background parts once mainloop runs (a cross-thread wake needs a live loop)."""
+        self.root.after(0, self._start_threads)
+
+    def _start_threads(self):
+        if self._started:
+            return
+        self._started = True
+        scheduler.start(self)
+        wake = scheduler.get(self).waker.wake
+        self.input.stop()
+        self.input = input_raw.start_input_source(self.cfg.get("input_backend", "poll"), wake)
+        self.input.labels_enabled = self.cfg["letters"]
+        if self.input.failure:
+            print("input: raw input unavailable, polling instead:", self.input.failure, file=sys.stderr)
+        self.tray = tray_mod.Tray(self, wake, self.head_icon, root=self.root, on_system=self.on_system_event)
+        self.tray.start()                             # False: no tray (Explorer missing); app keeps running
+        self._apply_hidden(time.time())
+        if self.cfg.get("first_run"):
+            self.set_settings(first_run=False)
+            self.open_settings()
+
+    def stop(self):
+        """Idempotent teardown of everything start() created (also safe if start() never ran)."""
+        if self.settings_win is not None:
+            try:
+                self.settings_win.close()
+            except tk.TclError:
+                pass
+            self.settings_win = None
+        ui_popup_menu.close_app_menu()
+        if self.tray is not None:
+            self.tray.stop()
+            self.tray = None
+        scheduler.stop(self)
+        self.set_active(False)
+        self.input.stop()
 
     # ---------------------------------------------------------- geometry
     def win_size(self):
@@ -79,32 +132,30 @@ class DeskCat:
 
     def clamp_to_screen(self):
         w, h = self.win_size()
-        vx, vy = user32.GetSystemMetrics(76), user32.GetSystemMetrics(77)
-        vw, vh = user32.GetSystemMetrics(78), user32.GetSystemMetrics(79)
-        self.x = max(vx - w // 2, min(self.x, vx + vw - w // 2))
-        self.y = max(vy, min(self.y, vy + vh - h // 3))
+        self.x, self.y = win32.clamp_to_visible((self.x, self.y, w, h))
 
     def to_reel(self, sx, sy):
         return X0 + (sx - self.x) / self.k, Y0 + (sy - self.y) / self.k
-    # ---------------------------------------------------------- menu
+
+    # ---------------------------------------------------------- menus
     def build_menu(self):
         return ui_menu.build_menu(self)
 
+    def on_right_click(self, e):
+        x, y = cursor_pos()
+        if ui_popup_menu.show_app_menu(self.root, self, x, y, header_icon=self.head_icon(20)) is None:
+            self.menu.tk_popup(x, y)                  # native fallback (decision 8)
+
     def apply(self):
-        cx, by = self.x + self.win_size()[0] / 2, self.y + self.win_size()[1]
-        self.cfg.update(coat=self.v_coat.get(), size=self.v_size.get(), desk=self.v_desk.get(),
-                        letters=self.v_letters.get(), green=self.v_green.get())
-        self.input.labels_enabled = self.cfg["letters"]
-        self.k = SIZES[self.cfg["size"]]
-        w, h = self.win_size()
-        self.x, self.y = int(cx - w / 2), int(by - h)          # keep the desk anchored when resizing
-        self.clamp_to_screen()
-        self.save()
+        """Native fallback menu: read its Tk variables and apply like the settings window does."""
+        self.set_settings(coat=self.v_coat.get(), size=self.v_size.get(), desk=self.v_desk.get(),
+                          letters=self.v_letters.get(), green=self.v_green.get())
 
     def reset_pos(self):
         w, h = self.win_size()
-        L, T, R, B = work_area()
+        L, T, R, B = win32.work_area_for_point(self.x + w // 2, self.y + h // 2)   # the cat's own monitor
         self.x, self.y = R - w - 20, B - h
+        self.last_sig = None
         self.save()
 
     def toggle_startup(self):
@@ -113,6 +164,7 @@ class DeskCat:
     def save(self):
         """Persist settings + position. Never raises (config.save_cfg returns False on failure)."""
         self.cfg.update(x=int(self.x), y=int(self.y))
+        self.cfg.update(behaviour.persisted(self))
         ok = save_cfg(self.cfg)
         self.save_failed = not ok
         return ok
@@ -121,9 +173,162 @@ class DeskCat:
         try:
             self.save()
         finally:
-            self.set_active(False)
-            self.input.stop()
+            self.stop()
             self.root.destroy()
+
+    # ---------------------------------------------------------- AppController (contracts.py)
+    def settings(self):
+        return dict(self.cfg)
+
+    def set_settings(self, **changes):
+        """Validate, apply live (size keeps the desk anchored), save, notify subscribers."""
+        old = dict(self.cfg)
+        cx, by = self.x + self.win_size()[0] / 2, self.y + self.win_size()[1]
+        self.cfg, _problems = config.validate_cfg({**self.cfg, **changes})
+        if "paused" in changes:
+            behaviour.set_paused(self, bool(self.cfg["paused"]), time.perf_counter(), self.cursor)
+        self.input.labels_enabled = self.cfg["letters"]
+        if self.cfg["size"] != old["size"]:
+            self.k = SIZES[self.cfg["size"]]
+            w, h = self.win_size()
+            self.x, self.y = int(cx - w / 2), int(by - h)
+            self.clamp_to_screen()
+        self.last_sig = None                          # redraw now
+        self._sync_menu_vars()
+        self.save()
+        if self.tray is not None:
+            if self.cfg["coat"] != old["coat"]:
+                self.tray.set_icon()
+            else:
+                self.tray.refresh_tip()
+        self._notify()
+
+    def subscribe(self, fn):
+        self._subs.append(fn)
+
+        def unsubscribe():
+            if fn in self._subs:
+                self._subs.remove(fn)
+        return unsubscribe
+
+    def _notify(self):
+        snap = dict(self.cfg)
+        for fn in list(self._subs):
+            try:
+                fn(snap)
+            except Exception as ex:                       # a broken subscriber never breaks the app
+                print("settings subscriber error:", type(ex).__name__, file=sys.stderr)
+
+    def startup_enabled(self):
+        return startup.is_enabled()
+
+    def set_startup(self, on):
+        """Non-blocking: PowerShell runs on a worker thread; subscribers are told when it is done."""
+        def done(ok, err):
+            self.call_soon(self._startup_done)
+        startup.set_enabled_async(bool(on), done=done)
+        return bool(on)
+
+    def _startup_done(self):
+        self._sync_menu_vars()
+        self._notify()
+
+    def reset_position(self):
+        self.reset_pos()
+
+    def preview(self, coat, desk, size="Normal", mouse=True):
+        if mouse:
+            return previews.render_preview(coat, desk, size)
+        return previews.coat_tile(coat, desk, 128)
+
+    def head_icon(self, px):
+        return previews.tray_icon(self.cfg["coat"], px)
+
+    def hide_for(self, seconds):
+        behaviour.hide_for(self, seconds, time.time())
+        self._apply_hidden(time.time())
+        self.save()
+        self._after_visibility_change()
+
+    def unhide(self):
+        behaviour.unhide(self, time.perf_counter(), self.cursor)
+        self.input.resync(time.perf_counter(), cursor_pos())
+        self._apply_hidden(time.time())
+        self.save()
+        self._after_visibility_change()
+
+    def is_hidden(self):
+        return behaviour.is_hidden(self, time.time())
+
+    def set_paused(self, on):
+        self.set_settings(paused=bool(on))
+        if not on:
+            self.input.resync(time.perf_counter(), cursor_pos())
+        if self.tray is not None:
+            self.tray.refresh_tip()
+
+    def is_paused(self):
+        return bool(self.cfg.get("paused"))
+
+    def open_settings(self):
+        if self.is_hidden():
+            self.unhide()
+        w = self.settings_win
+        if w is None or not w.alive:
+            w = self.settings_win = ui_settings.SettingsWindow(self.root, self, on_close=self._settings_closed,
+                                                                head_icon=self.head_icon)
+        w.show()
+
+    def _settings_closed(self):
+        self.settings_win = None
+
+    def call_soon(self, fn):
+        """Thread-safe: run fn on the Tk thread soon."""
+        try:
+            self.root.after(0, fn)
+        except (RuntimeError, tk.TclError):
+            pass                                          # app shutting down
+
+    # ---------------------------------------------------------- hide / system events
+    def _apply_hidden(self, wall):
+        """Show or hide both windows to match behaviour's hidden state."""
+        hidden = behaviour.is_hidden(self, wall)
+        if hidden == (not self._shown):
+            return
+        self._shown = not hidden
+        for hwnd in (self.hwnd, self.critter.hwnd):
+            win32.user32.ShowWindow(hwnd, SW_HIDE if hidden else SW_SHOWNOACTIVATE)
+        if not hidden:
+            self.last_sig = None
+            self.critter.sig = self.critter.shown = None
+            self.last_topmost = 0.0
+
+    def _after_visibility_change(self):
+        if self.tray is not None:
+            self.tray.refresh_tip()
+        self._notify()
+
+    def _check_hide_expiry(self, now):
+        if self._shown or now - self._last_hide_check < HIDE_CHECK_S:
+            return
+        self._last_hide_check = now
+        wall = time.time()
+        if behaviour.hide_expired(self, wall):
+            self.unhide()
+
+    def on_system_event(self, kind, x, y):
+        if kind in ("display", "workarea"):
+            self.clamp_to_screen()                        # not saved: the position returns with the monitor
+            self.last_sig = None
+        elif kind == "endsession":
+            self.save()
+
+    def _sync_menu_vars(self):
+        """Keep the native fallback menu's check marks in step with cfg."""
+        for var, key in ((self.v_coat, "coat"), (self.v_size, "size"), (self.v_desk, "desk"),
+                         (self.v_letters, "letters"), (self.v_green, "green")):
+            var.set(self.cfg[key])
+        self.v_startup.set(startup.is_enabled())
 
     # ---------------------------------------------------------- mouse on the cat
     def on_press(self, e):
@@ -139,7 +344,7 @@ class DeskCat:
         if moved or abs(mx - sx) + abs(my - sy) > 4:
             self.x, self.y = mx - ox, my - oy
             self.drag = (ox, oy, sx, sy, True)
-            user32.SetWindowPos(self.hwnd, HWND_TOPMOST, int(self.x), int(self.y), 0, 0, 0x0001 | 0x0010)
+            win32.user32.SetWindowPos(self.hwnd, HWND_TOPMOST, int(self.x), int(self.y), 0, 0, 0x0001 | 0x0010)
 
     def on_release(self, e):
         try:
@@ -155,10 +360,16 @@ class DeskCat:
     def spawn_heart(self, now):
         return behaviour.spawn_heart(self, now)
 
-    # ---------------------------------------------------------- input (input_poll.py)
+    # ---------------------------------------------------------- input (input_poll.py / input_raw.py)
     def poll(self, now):
-        """Bench seam (name kept): drain the input source and apply its events to the app state."""
-        return input_poll.apply_events_legacy(self, self.input.drain(now, self.cursor), now)
+        """Bench seam (name kept): tray events, then drain the input source and apply its events."""
+        if self.tray is not None:
+            self.tray.pump()
+        self._check_hide_expiry(now)
+        events = self.input.drain(now, self.cursor)
+        if self.cfg.get("paused") or not self._shown:
+            events = [ev for ev in events if ev.kind == "password"]   # paused/hidden: no reactions
+        return input_poll.apply_events_legacy(self, events, now)
 
     # ---------------------------------------------------------- state -> picture (behaviour.py, render.py)
     def state(self, now):

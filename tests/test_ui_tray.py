@@ -121,6 +121,19 @@ class TrayTests(unittest.TestCase):
         self.assertEqual([c for c in h.calls if c[0] == "set_tip"],
                          [("set_tip", "Desk Cat (paused)"), ("set_tip", "Desk Cat (hidden)")])
 
+    def test_tooltip_reports_failed_save(self):
+        self.tray.start()
+        self.ctl.save_ok = False
+        self.tray.refresh_tip()
+        self.ctl.set_paused(True)
+        self.tray.refresh_tip()
+        self.assertEqual([c[1] for c in self.hosts[0].calls if c[0] == "set_tip"],
+                         ["Desk Cat (settings not saved)", "Desk Cat (paused) (settings not saved)"])
+        self.ctl.save_ok = True
+        self.ctl.set_paused(False)
+        self.tray.refresh_tip()
+        self.assertEqual(self.tray.tip(), "Desk Cat")
+
     def test_set_icon_after_coat_change(self):
         self.tray.start()
         self.ctl.set_settings(coat="calico")

@@ -54,6 +54,14 @@ class ThemeTests(unittest.TestCase):
         self.assertEqual([T.fmt_seconds(v) for v in (15, 45, 60, 90, 300)],
                          ["15 s", "45 s", "1 min", "1 min 30 s", "5 min"])
 
+    def test_wrap_breaks_long_paths(self):
+        th = T.Theme(1.25)
+        path = "C:/Users/someone/AppData/Local/Temp/deskcat_tests_abcdefgh/Roaming/DeskCat/settings.json".replace("/", chr(92))
+        lines = th.wrap(path, 600, 12, 300)
+        self.assertGreater(len(lines), 1)
+        self.assertEqual("".join(lines), path)
+        self.assertTrue(all(th.text_width(s, 600, 12) <= 300 for s in lines))
+
     def test_scale_and_wrap(self):
         th = T.Theme(1.25)
         self.assertEqual(th.S(770), 962)
@@ -447,6 +455,19 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertFalse(self.w.alive)
         self.ctl.set_settings(size="Big")                            # contract subscribe() has no unsubscribe
         self.assertEqual(self.closed, [1])
+
+    def test_save_warning_follows_last_save_ok(self):
+        self.assertFalse(self.w.save_warn.visible)
+        self.ctl.save_ok = False
+        self.ctl.set_settings(coat="gold")                   # any notification refreshes the footer
+        self.assertTrue(self.w.save_warn.visible)
+        self.assertIn("couldn't be saved", self.w.save_warn.text)
+        for page in US.PAGES:                                # shown on every page
+            self.w.set_page(page)
+            self.assertTrue(self.w.save_warn.visible)
+        self.ctl.save_ok = True
+        self.ctl.set_settings(coat="pepper")
+        self.assertFalse(self.w.save_warn.visible)
 
     def test_snapshot_size(self):
         self.assertEqual(self.w.snapshot().size, (770, 564))

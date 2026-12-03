@@ -138,13 +138,22 @@ class Theme:
     def wrap(self, text, weight, size, width):
         """Greedy word wrap to ``width`` logical px; returns a list of lines."""
         f, lines, cur = self.font(weight, size), [], ""
+        limit = width * self.scale
         for word in text.split():
             trial = f"{cur} {word}".strip()
-            if cur and f.getlength(trial) > width * self.scale:
+            if cur and f.getlength(trial) > limit:
                 lines.append(cur)
                 cur = word
             else:
                 cur = trial
+            while f.getlength(cur) > limit and len(cur) > 1:      # one long token (a path): break it
+                cut = len(cur) - 1
+                while cut > 1 and f.getlength(cur[:cut]) > limit:
+                    cut -= 1
+                sep = max(cur.rfind("\\", 0, cut), cur.rfind("/", 0, cut))
+                cut = sep + 1 if sep > 0 else cut                  # prefer breaking after a separator
+                lines.append(cur[:cut])
+                cur = cur[cut:]
         if cur:
             lines.append(cur)
         return lines

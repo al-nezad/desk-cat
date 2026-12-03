@@ -26,6 +26,7 @@ PAGES = ("look", "behave", "about")
 X0, Y0 = T.SIDEBAR_W + 22, T.TITLE_H + 16          # main area origin (mockup: main padding 16/22)
 LEFT_W, RIGHT_X, RIGHT_W = 312, 534, 214
 HIDE_SECONDS = 3600
+SAVE_WARNING = "Settings couldn't be saved — check the settings folder."
 BACKENDS = {"poll": "Polling", "polling": "Polling", "raw": "Raw Input", "rawinput": "Raw Input"}
 PRIVACY = ("Keys are only used to move the paws and show the letter for under a second. Nothing is "
            "logged, stored or sent, and Desk Cat has no network code.")
@@ -107,6 +108,9 @@ class SettingsWindow:
         self._build_behaviour()
         self._build_preview_column()
         self._build_about()
+        # footer on every page, shown only while the last settings save failed (QA F3)
+        self.save_warn = add(W.Label(X0, T.WIN_H - 14 - 17.4, SAVE_WARNING, size=12, weight=700,
+                                     color=T.ACCENT_TEXT, w=T.WIN_W - X0 - 22, line=17.4 / 12))
 
     def _h2(self, x, y, text, *pages):
         return self._add(W.Label(x, y, text, size=13, weight=800, line=19 / 13), *pages)
@@ -307,6 +311,7 @@ class SettingsWindow:
             self.nap.set_value(cfg.get("nap_after", 45))
             self.nap_pill.set_text(T.fmt_seconds(self.nap.value))
         self.hide_btn.set_text("Show cat now" if self.is_hidden() else "Hide cat for 1 hour")
+        self.host.set_visible([self.save_warn], not self.ctl.last_save_ok())
         if self.about_input is not None:
             self.about_input.set_text(f"{BACKENDS.get(cfg.get('input_backend', 'poll'), 'Polling')}. "
                                       "Only key up/down state is read; key presses are never recorded.")

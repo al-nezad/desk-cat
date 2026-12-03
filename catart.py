@@ -220,7 +220,7 @@ def draw_extras(c, S):
     for age, i in S["zs"]:
         a = int(255 * (1 - smooth((age - 0.6) / 0.4)))
         f = font(FONT_T, int(c.R(30 + 14 * i)))
-        X, Y = c.T(690 + 30 * i + 20 * math.sin(age * 4), 820 - 110 * age - 40 * i)
+        X, Y = c.T(690 + 30 * i + 20 * math.sin(age * 4), 840 - 110 * age - 40 * i)   # 840: top z stays inside the window
         c.d.text((X, Y), "z", font=f, fill=(27, 27, 27, a), anchor="mm")
     for age, hx in S["hearts"]:
         a = int(255 * (1 - smooth((age - 0.5) / 0.5)))

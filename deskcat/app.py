@@ -16,7 +16,6 @@ from .geometry import RH, RW, X0, Y0
 from .win32 import (GWL_EXSTYLE, HWND_TOPMOST, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
                     WS_EX_TOPMOST, LayeredWindow, cursor_pos, last_input_tick, work_area)
 
-SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 HIDE_CHECK_S = 1.0                     # while hidden: how often the timed hide is checked
 SAVE_DEBOUNCE_MS = 400                 # nap slider: save once it stops moving
 
@@ -309,7 +308,7 @@ class DeskCat:
             return
         self._shown = not hidden
         for hwnd in (self.hwnd, self.critter.hwnd):
-            win32.user32.ShowWindow(hwnd, SW_HIDE if hidden else SW_SHOWNOACTIVATE)
+            win32.show_window(hwnd, not hidden)
         if not hidden:
             self.last_sig = None
             self.critter.sig = self.critter.shown = None

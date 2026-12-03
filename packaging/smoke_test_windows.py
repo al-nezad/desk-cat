@@ -7,15 +7,20 @@ Starts the exe and passes only if, within the timeout, a process running that ex
 - per-monitor DPI aware (awareness 2), read from the window's DPI context and printed with the process's own
   value. A manifest that pins the exe to system-DPI awareness makes SetProcessDpiAwareness fail silently, which
   would break coordinates on mixed-DPI setups (report 01, R2).
+The embedded manifest's DPI settings are printed first (packaging/print_manifest.py; nothing is run for that).
 It must still be there 3 s later. A windowed PyInstaller exe that crashes shows an ordinary error dialog
 instead, so a live process alone is not enough. The onefile bootloader runs the app in a child process, so
 windows are matched by executable path, not by PID.
 """
 import ctypes
 import ctypes.wintypes as wt
+import os
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import print_manifest  # noqa: E402  (same folder; reads the exe's manifest without running it)
 
 TIMEOUT = 30
 MIN_SIDE = 100                                         # Mini is 105x109; Normal (CI default) is 194x201
@@ -113,6 +118,8 @@ def describe(info):
 
 
 def main(exe):
+    for line in print_manifest.summary(exe):          # before launch: what the embedded manifest declares
+        print(line)
     proc = subprocess.Popen([exe])
     seen, cat = [], None
     try:

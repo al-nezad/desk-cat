@@ -299,6 +299,23 @@ class TestHostWindow(unittest.TestCase):
         host._emit("display", 3, 3)
         self.assertEqual(len(rec.wake_threads), 2)                                # pumped: next event wakes again
 
+    def test_display_burst_never_evicts_user_events(self):
+        # the queue holds 64 entries: a monitor-change storm must not push out select/menu/activate/endsession
+        host = win32.HostWindow(lambda e: None, lambda: None)
+        host._emit("select", 1, 1)
+        host._emit("activate")
+        host._emit("menu", 2, 2)
+        for i in range(500):
+            host._emit("display", i, i)
+            host._emit("workarea")
+            host._emit("theme")
+            host._emit("tray", i % 2)
+        host._emit("endsession")
+        q = [tuple(e) for e in queued(host)]
+        self.assertEqual(q[:3], [("select", 1, 1), ("activate", 0, 0), ("menu", 2, 2)])
+        self.assertEqual(q[-1], ("endsession", 0, 0))
+        self.assertEqual(sorted(q[3:-1]), [("display", 499, 499), ("theme", 0, 0), ("tray", 1, 0), ("workarea", 0, 0)])
+
     def test_events_reach_pump_thread_and_coalesce(self):
         # SendMessage for every synthetic event: sent messages are dispatched before posted ones, so mixing the
         # two made the order depend on timing. Payloads are sizes no real display reports.

@@ -54,6 +54,15 @@ COATS = {
 }
 
 
+DARK_RIM = (78, 78, 78)                  # soft grey rim for dark coats, so they stay visible on dark desktops
+
+
+def rim(C):
+    """Outline colour actually drawn around the body and tail: dark coats without their own outline get
+    DARK_RIM. (Replaces the old import-time patch of COATS[...]["outline"]; COATS stays as authored.)"""
+    return DARK_RIM if not C["light"] and C["outline"] == C["base"] else C["outline"]
+
+
 DESKS = {
     "classic": dict(case=(30, 30, 30), key=(250, 247, 240), mod=(226, 220, 208), acc=(242, 166, 90),
                     mouse=(251, 247, 239), wheel=(242, 166, 90)),

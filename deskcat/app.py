@@ -66,6 +66,7 @@ class DeskCat:
         self._shown = True                            # cat + mouse windows visible (False while hidden)
         self._last_hide_check = 0.0
         self._save_job = None
+        self._dark = set()                            # {"lock", "display_off"} while nobody can see the cat
         self.watcher = None                           # display/activate events when there is no tray
 
         self.critter = Critter(self, now, bounds=win32.work_area_for_point)
@@ -356,7 +357,14 @@ class DeskCat:
             self.on_system_event(ev.kind, ev.x, ev.y)
 
     def on_system_event(self, kind, x, y):
-        if kind in ("display", "workarea"):
+        if kind in ("lock", "display_off"):
+            self._dark.add(kind)                          # screen locked / display off: renderer sleeps
+        elif kind in ("unlock", "display_on"):
+            self._dark.discard("lock" if kind == "unlock" else "display_off")
+            if not self._dark:
+                self.last_sig = None                      # repaint when visible again
+                self.critter.sig = self.critter.shown = None
+        elif kind in ("display", "workarea"):
             self.clamp_to_screen()                        # not saved: the position returns with the monitor
             self.last_sig = None
         elif kind == "endsession":
@@ -430,12 +438,16 @@ class DeskCat:
 
     # ---------------------------------------------------------- loop (behaviour.py, scheduler.py)
     def animating(self, now):
+        if self._dark:
+            return False                                  # locked / display off: nothing to show
         return behaviour.animating(self, now, time.time())
 
     def set_active(self, on):
         return scheduler.set_active(self, on)
 
     def draw_frame(self, now):
+        if self._dark:
+            return False                                  # nothing pushed, so the renderer can sleep
         return scheduler.draw_frame(self, now)
 
     def tick(self):

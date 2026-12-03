@@ -1,0 +1,140 @@
+"""Golden-frame helpers (owner: QA). The 308 states are exactly those of desk_cat_dev/bench/golden.py.
+
+API:
+  render_golden(app) -> (frames, errors)    frames: {png_name: RGBA Image}; errors: {png_name: repr(exception)}
+  frame_hash(img) -> str                    sha256 over b"RGBA <w>x<h>\\n" + raw RGBA bytes (PNG-encoder independent)
+  TEXT_FRAMES                               the 8 frames containing text (font-dependent): cat_fx_*, cat_green_*
+  is_text_frame(name) -> bool
+  load_manifest() -> {png_name: hash}       from tests/helpers_golden_manifest.py
+  reference_dir() -> str | None             DESKCAT_REFERENCE_FRAMES or <DEV_DIR>/reference_frames, if present
+
+Regenerate the manifest only after the lead approves a visual change and reference_frames is updated:
+  python -m tests.helpers_golden --write-manifest C:\\PC\\desk_cat_dev\\reference_frames
+"""
+import hashlib
+import os
+import sys
+
+from PIL import Image
+
+from tests import helpers
+from deskcat.config import COAT_NAMES, SIZES  # noqa: E402
+
+DESKS = ["classic", "mint", "navy", "pink"]
+TEXT_PREFIXES = ("cat_fx_", "cat_green_")
+TEXT_FRAMES = tuple(p + s + ".png" for p in TEXT_PREFIXES for s in SIZES)
+MANIFEST_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "helpers_golden_manifest.py")
+
+
+def is_text_frame(name):
+    return name.startswith(TEXT_PREFIXES)
+
+
+def frame_hash(img):
+    img = img.convert("RGBA")
+    h = hashlib.sha256(b"RGBA %dx%d\n" % img.size)
+    h.update(img.tobytes())
+    return h.hexdigest()
+
+
+def reference_dir():
+    d = os.environ.get("DESKCAT_REFERENCE_FRAMES") or os.path.join(helpers.DEV_DIR, "reference_frames")
+    return d if os.path.isdir(d) else None
+
+
+def load_manifest():
+    ns = {}
+    with open(MANIFEST_FILE, encoding="utf-8") as f:
+        exec(compile(f.read(), MANIFEST_FILE, "exec"), ns)
+    return dict(ns["MANIFEST"])
+
+
+def render_golden(app):
+    """Render the 308 golden states with a headless app (helpers.make_app)."""
+    frames, errors = {}, {}
+
+    def keep(name, fn):
+        try:
+            frames[name] = fn()
+        except Exception as ex:                     # e.g. a missing font on a CI image: report, don't abort
+            errors[name] = repr(ex)
+
+    def cat(name, size="Normal", green=False, **over):
+        def draw():
+            app.k = SIZES[size]
+            app.cfg["green"] = green
+            S = app.state(1000.0)
+            S.update(dict(coat="pepper", desk="classic", eyes="open", look=(300, 1330), head=(0, 0), lp=0.5,
+                          rp=0.0, pops=[], zs=[], hearts=[], click=None, wag=5.0))
+            S.update(over)
+            return app.render(S, 1000.0)
+        keep(f"cat_{name}.png", draw)
+
+    for size in SIZES:
+        for coat in COAT_NAMES:
+            cat(f"coat_{coat}_{size}", size, coat=coat)
+        for desk in DESKS:
+            cat(f"desk_{desk}_{size}", size, desk=desk)
+        cat(f"fx_{size}", size, pops=[(0.1, "A", 0), (0.5, "7", 1)], zs=[(0.3, 0), (0.7, 1), (0.2, 2)],
+            hearts=[(0.2, 480), (0.6, 700)], click=0.2, lp=0.0, rp=0.9)
+        cat(f"green_{size}", size, green=True, pops=[(0.3, "K", 1)])
+    for size in ("Normal", "Big"):
+        for coat in ("pepper", "calico", "luna", "greywhite"):
+            for eyes in ("open", "blink", "slit", "happy", "closed"):
+                cat(f"eyes_{coat}_{eyes}_{size}", size, coat=coat, eyes=eyes)
+            for i, head in enumerate([(-12, -6), (12, 8), (6, 10), (0, 23)]):
+                cat(f"head_{coat}_{i}_{size}", size, coat=coat, head=head, look=(900, 700))
+            cat(f"sleep_{coat}_{size}", size, coat=coat, eyes="closed", look=None, head=(0, 20), wag=-13.0)
+            for w in (-14.0, 0.0, 9.3):
+                cat(f"wag_{coat}_{w}_{size}", size, coat=coat, wag=w)
+
+    # the little mouse, through the real Critter.draw path (window push recorded, not shown)
+    crit = app.critter
+    shot = helpers.PushRecorder()
+    crit.win.show = shot
+    app.click_t = -100.0
+
+    def mouse(name, setup, now):
+        def draw():
+            setup()
+            crit.draw(now)
+            return shot.last
+        keep(name, draw)
+
+    for size in SIZES:
+        app.k = SIZES[size]
+        for t in (0.05, 1.0, 2.0, 5.35, 7.45):
+            mouse(f"mouse_sit_{t}_{size}.png", lambda: setattr_many(crit, mode="sit", sig=None), t)
+        for face in (1, -1):
+            for ph in (0.0, 0.7, 1.9, 3.3, 5.0, 8.8, 31.4) + tuple(n / 6 for n in (1, 4, 11, 25, 57, 120, 150, 187, 188)):
+                mouse(f"mouse_run_{face}_{ph}_{size}.png",
+                      lambda face=face, ph=ph: setattr_many(crit, mode="run", face=face, ph=ph, sig=None, shown=None),
+                      500.0)
+    return frames, errors
+
+
+def setattr_many(obj, **kw):
+    for k, v in kw.items():
+        setattr(obj, k, v)
+
+
+def write_manifest(ref_dir):
+    names = sorted(n for n in os.listdir(ref_dir) if n.endswith(".png"))
+    lines = ['"""Generated by `python -m tests.helpers_golden --write-manifest <reference_frames>`. Do not edit.',
+             "sha256 of raw RGBA pixels per golden frame (see helpers_golden.frame_hash).", '"""',
+             "MANIFEST = {"]
+    for n in names:
+        with Image.open(os.path.join(ref_dir, n)) as im:
+            lines.append(f"    {n!r}: {frame_hash(im)!r},")
+    lines.append("}")
+    with open(MANIFEST_FILE, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    print("wrote", len(names), "hashes to", MANIFEST_FILE)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--write-manifest":
+        write_manifest(sys.argv[2])
+    else:
+        print(__doc__)
+        sys.exit(2)

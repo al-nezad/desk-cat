@@ -18,6 +18,7 @@ from .win32 import (GWL_EXSTYLE, HWND_TOPMOST, WS_EX_APPWINDOW, WS_EX_LAYERED, W
 
 SW_HIDE, SW_SHOWNOACTIVATE = 0, 4
 HIDE_CHECK_S = 1.0                     # while hidden: how often the timed hide is checked
+SAVE_DEBOUNCE_MS = 400                 # nap slider: save once it stops moving
 
 
 class DeskCat:
@@ -65,6 +66,8 @@ class DeskCat:
         self._started = False
         self._shown = True                            # cat + mouse windows visible (False while hidden)
         self._last_hide_check = 0.0
+        self._save_job = None
+        self.watcher = None                           # display/activate events when there is no tray
 
         self.critter = Critter(self, now, bounds=win32.work_area_for_point)
         self.build_menu()                             # native menu: fallback only (styled popup first)
@@ -91,7 +94,11 @@ class DeskCat:
         if self.input.failure:
             print("input: raw input unavailable, polling instead:", self.input.failure, file=sys.stderr)
         self.tray = tray_mod.Tray(self, wake, self.head_icon, root=self.root, on_system=self.on_system_event)
-        self.tray.start()                             # False: no tray (Explorer missing); app keeps running
+        if not self.tray.start():                     # no tray (Explorer missing): app keeps running, and
+            self.tray = None                          # a watcher still delivers display/activate events
+            self.watcher = win32.DisplayWatcher(self._on_host_event, wake)
+            if not self.watcher.start():
+                self.watcher = None
         self._apply_hidden(time.time())
         if self.cfg.get("first_run"):
             self.set_settings(first_run=False)
@@ -109,6 +116,9 @@ class DeskCat:
         if self.tray is not None:
             self.tray.stop()
             self.tray = None
+        if self.watcher is not None:
+            self.watcher.stop()
+            self.watcher = None
         scheduler.stop(self)
         self.set_active(False)
         self.input.stop()
@@ -158,6 +168,9 @@ class DeskCat:
 
     def quit(self):
         try:
+            if self._save_job is not None:
+                self.root.after_cancel(self._save_job)
+                self._save_job = None
             self.save()
         finally:
             self.stop()
@@ -182,13 +195,28 @@ class DeskCat:
             self.clamp_to_screen()
         self.last_sig = None                          # redraw now
         self._sync_menu_vars()
-        self.save()
+        if set(changes) <= {"nap_after"}:
+            self._save_soon()                         # slider drags: one save after it settles
+        else:
+            self.save()
         if self.tray is not None:
             if self.cfg["coat"] != old["coat"]:
                 self.tray.set_icon()
             else:
                 self.tray.refresh_tip()
         self._notify()
+
+    def _save_soon(self, delay_ms=SAVE_DEBOUNCE_MS):
+        if self._save_job is not None:
+            try:
+                self.root.after_cancel(self._save_job)
+            except tk.TclError:
+                pass
+        self._save_job = self.root.after(delay_ms, self._save_now)
+
+    def _save_now(self):
+        self._save_job = None
+        self.save()
 
     def subscribe(self, fn):
         self._subs.append(fn)
@@ -300,6 +328,23 @@ class DeskCat:
         if behaviour.hide_expired(self, wall):
             self.unhide()
 
+    def _pump_host_events(self):
+        """Tray/watcher events run here on the Tk thread; a failing handler never costs a frame."""
+        src = self.tray if self.tray is not None else self.watcher
+        if src is None:
+            return
+        try:
+            src.pump()
+        except Exception as ex:
+            print("host event error:", type(ex).__name__, file=sys.stderr)
+
+    def _on_host_event(self, ev):
+        """DisplayWatcher events (the tray routes its own): second launch -> settings; display changes."""
+        if ev.kind == "activate":
+            self.open_settings()
+        else:
+            self.on_system_event(ev.kind, ev.x, ev.y)
+
     def on_system_event(self, kind, x, y):
         if kind in ("display", "workarea"):
             self.clamp_to_screen()                        # not saved: the position returns with the monitor
@@ -347,8 +392,7 @@ class DeskCat:
     def poll(self, now):
         """Bench seam (name kept): tray events, timed-hide expiry, then drain the input source and apply
         its events (behaviour.step; it ignores reactions while paused or hidden)."""
-        if self.tray is not None:
-            self.tray.pump()
+        self._pump_host_events()
         self._check_hide_expiry(now)
         return behaviour.step(self, now, self.input.drain(now, self.cursor), self.cursor)
 

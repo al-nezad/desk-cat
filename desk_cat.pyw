@@ -33,20 +33,20 @@ from deskcat.render import CritCtx, WinCtx  # noqa: E402,F401
 from deskcat.startup import STARTUP_LNK  # noqa: E402,F401
 from deskcat.timing import (CAT_BLINK, FRAME, IDLE_POLL_MS, MOUSE_BLINK, MOUSE_EAR,  # noqa: E402,F401
                             MOUSE_SNIFF, TAIL_BURST, in_window)
-from deskcat.win32 import (LayeredWindow, cursor_pos, gdi32, kernel32, last_input_tick,  # noqa: E402,F401
-                           user32, winmm, work_area)
+from deskcat.win32 import (LayeredWindow, acquire_single_instance, cursor_pos, gdi32,  # noqa: E402,F401
+                           kernel32, last_input_tick, signal_running_instance, user32, winmm, work_area)
 
 
 def main():
-    kernel32.CreateMutexW(None, False, "DeskCat.SingleInstance")
-    if kernel32.GetLastError() == 183:                          # ERROR_ALREADY_EXISTS
+    if not acquire_single_instance():                        # already running:
+        signal_running_instance()                            # the running copy opens its settings
         return
     app = DeskCat()
     try:
+        app.start()                                             # threads start once mainloop runs
         app.root.mainloop()
     finally:
-        app.set_active(False)                                         # release the 1 ms timer
-        app.input.stop()                                              # raw input thread, if any
+        app.stop()                                              # idempotent: tray, timer, raw input, 1 ms period
 
 
 if __name__ == "__main__":

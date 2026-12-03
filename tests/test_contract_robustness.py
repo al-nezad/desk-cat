@@ -1,9 +1,8 @@
 """Robustness contract (QA report 09: P1-P4; PHASE2_DECISIONS 12 + 13).
 
-Config validation/BOM/atomic save (Architecture, f6edb81) and save failures on drag/quit (lead,
-275c4ab) are fixed; those tests now guard the fixes. Still @unittest.expectedFailure: the throwing-frame
-spin (Animation, scheduler.py). When that fix lands the test reports "unexpected success" and the run
-fails on purpose: then delete its decorator.
+All fixes have landed and every test here now guards one: config validation/BOM/atomic save
+(Architecture, f6edb81), save failures on drag/quit (lead, 275c4ab) and the throwing-frame spin
+(Animation, scheduler.py, merged in 34658f5).
 Everything here is headless: temp APPDATA, withdrawn windows, winmm stubbed, no input injection.
 """
 import json
@@ -231,7 +230,6 @@ class FrameErrors(unittest.TestCase):
             self.assertGreater(app.next_frame, self.last_tick)
             self.assertEqual(err.getvalue(), "")
 
-    @unittest.expectedFailure
     def test_throwing_frame_still_advances_deadline(self):
         with helpers.headless_app(settings=None) as app, helpers.capture_stderr():
             def boom(S, now):

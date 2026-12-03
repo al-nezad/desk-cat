@@ -1,0 +1,3 @@
+# Keep every file byte-for-byte as committed (the app sources are hash-checked against
+# MANIFEST.sha256 in the stable checkpoint). No line-ending conversion.
+* -text

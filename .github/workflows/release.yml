@@ -1,0 +1,146 @@
+name: Build and release
+
+# Every push to main builds the Windows .exe, the macOS .dmg and the Linux .deb, then
+# publishes them as a GitHub release with the next version number (see packaging/next_version.py).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One release at a time, in push order, so two pushes never get the same version number.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.13"
+  PILLOW_VERSION: "13.0.0"
+  PYINSTALLER_VERSION: "6.22.3"
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0          # tags are needed to find the last patch number
+      - id: v
+        run: |
+          VERSION="$(python3 packaging/next_version.py)"
+          echo "Next version: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install build tools
+        run: python -m pip install "pillow==$env:PILLOW_VERSION" "pyinstaller==$env:PYINSTALLER_VERSION"
+      - name: Build exe
+        run: >
+          pyinstaller --noconfirm --clean --onefile --windowed --name DeskCat
+          --exclude-module numpy desk_cat.pyw
+      - name: Smoke test (cat window must appear)
+        run: python packaging/smoke_test_windows.py "$PWD\dist\DeskCat.exe"
+      - name: Rename
+        run: Move-Item dist\DeskCat.exe "dist\DeskCat-$env:VERSION-windows-x64.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/DeskCat-*-windows-x64.exe
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install build tools
+        run: python -m pip install "pillow==$PILLOW_VERSION" "pyinstaller==$PYINSTALLER_VERSION"
+      - name: Build app bundle
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name "Desk Cat"
+          --osx-bundle-identifier io.github.al-nezad.deskcat
+          --exclude-module numpy desk_cat.pyw
+      - name: Build DMG
+        run: |
+          ARCH="$(uname -m)"
+          mkdir dmg
+          cp -R "dist/Desk Cat.app" dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "Desk Cat" -srcfolder dmg -ov -format UDZO \
+            "dist/DeskCat-$VERSION-macos-$ARCH.dmg"
+          hdiutil imageinfo "dist/DeskCat-$VERSION-macos-$ARCH.dmg" | head -n 20
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: dist/DeskCat-*-macos-*.dmg
+          if-no-files-found: error
+
+  linux:
+    needs: version
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Install build tools
+        run: python -m pip install "pillow==$PILLOW_VERSION" "pyinstaller==$PYINSTALLER_VERSION"
+      - name: Build binary
+        run: >
+          pyinstaller --noconfirm --clean --onefile --name desk-cat
+          --exclude-module numpy desk_cat.pyw
+      - name: Build .deb
+        run: |
+          bash packaging/build_deb.sh "$VERSION" dist/desk-cat \
+            "dist/desk-cat_${VERSION}_$(dpkg --print-architecture).deb"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/desk-cat_*.deb
+          if-no-files-found: error
+
+  release:
+    needs: [version, windows, macos, linux]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish release
+        run: |
+          ls -l assets
+          cat > notes.md <<'EOF'
+          **Windows:** download the `.exe` and run it. It is not code-signed, so Windows SmartScreen
+          may warn the first time ("More info" → "Run anyway").
+
+          **macOS (.dmg) and Linux (.deb): experimental, not working yet.** Desk Cat currently uses
+          Windows-only APIs. These packages build and install, but the app exits on launch until it
+          is ported.
+          EOF
+          gh release create "v$VERSION" assets/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Desk Cat v$VERSION" --notes-file notes.md --generate-notes

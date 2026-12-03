@@ -89,7 +89,7 @@ class DeskCat:
         wake = scheduler.get(self).waker.wake
         self.input.stop()
         self.input = input_raw.start_input_source(self.cfg.get("input_backend", "poll"), wake)
-        self.input.labels_enabled = self.cfg["letters"]
+        self._sync_labels()
         if self.input.failure:
             print("input: raw input unavailable, polling instead:", self.input.failure, file=sys.stderr)
         self.tray = tray_mod.Tray(self, wake, self.head_icon, root=self.root, on_system=self.on_system_event)
@@ -186,7 +186,8 @@ class DeskCat:
         self.cfg, _problems = config.validate_cfg({**self.cfg, **changes})
         if "paused" in changes:
             behaviour.set_paused(self, bool(self.cfg["paused"]), time.perf_counter(), self.cursor)
-        self.input.labels_enabled = self.cfg["letters"]
+        self.cfg.update(behaviour.persisted(self))
+        self._sync_labels()
         if self.cfg["size"] != old["size"]:
             self.k = SIZES[self.cfg["size"]]
             w, h = self.win_size()
@@ -216,6 +217,13 @@ class DeskCat:
     def _save_now(self):
         self._save_job = None
         self.save()
+
+    def _sync_labels(self):
+        """Letters leave the input source only when shown: letters on, not paused, not hidden."""
+        self.input.labels_enabled = bool(self.cfg["letters"]) and not self.paused and self._shown
+
+    def last_save_ok(self):
+        return not self.save_failed
 
     def subscribe(self, fn):
         self._subs.append(fn)
@@ -259,6 +267,8 @@ class DeskCat:
         return previews.tray_icon(self.cfg["coat"], px)
 
     def hide_for(self, seconds):
+        if seconds is None and self.tray is None:
+            seconds = 3600.0                              # no tray icon to show it again: timed hide
         behaviour.hide_for(self, seconds, time.time())
         self._apply_hidden(time.time())
         self.save()
@@ -309,6 +319,7 @@ class DeskCat:
         self._shown = not hidden
         for hwnd in (self.hwnd, self.critter.hwnd):
             win32.show_window(hwnd, not hidden)
+        self._sync_labels()
         if not hidden:
             self.last_sig = None
             self.critter.sig = self.critter.shown = None

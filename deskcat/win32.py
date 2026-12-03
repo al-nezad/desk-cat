@@ -177,6 +177,7 @@ _decl(_user32x, "DestroyIcon", wt.BOOL, wt.HICON)
 _decl(shell32, "Shell_NotifyIconW", wt.BOOL, wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW))
 # settings window / popup helpers (UI)
 _decl(_user32x, "ShowWindow", wt.BOOL, VP, ctypes.c_int)
+_decl(_user32x, "IsWindowVisible", wt.BOOL, VP)
 _decl(_user32x, "SetForegroundWindow", wt.BOOL, VP)
 _decl(_user32x, "GetForegroundWindow", VP)
 if dwmapi is not None:
@@ -202,7 +203,7 @@ ULW_ALPHA = 2
 ERROR_ALREADY_EXISTS, ERROR_CLASS_ALREADY_EXISTS = 183, 1410
 MONITOR_DEFAULTTOPRIMARY, MONITOR_DEFAULTTONEAREST = 1, 2
 SM_CXSMICON = 49
-SW_MINIMIZE = 6
+SW_HIDE, SW_SHOWNOACTIVATE, SW_MINIMIZE = 0, 4, 6
 DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND = 33, 2
 SPI_GETWORKAREA, SPI_SETWORKAREA = 0x30, 0x2F
 WM_DESTROY, WM_CLOSE, WM_SETTINGCHANGE, WM_ENDSESSION = 0x0002, 0x0010, 0x001A, 0x0016
@@ -487,6 +488,13 @@ def round_corners(hwnd):
         return dwmapi.DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(v), 4) == 0
     except (OSError, AttributeError):
         return False
+
+
+def show_window(hwnd, show):
+    """Show without activating (SW_SHOWNOACTIVATE) or hide (SW_HIDE). True if the window is now in the
+    requested state (ShowWindow's own return value is the previous visibility, not success)."""
+    _user32x.ShowWindow(hwnd, SW_SHOWNOACTIVATE if show else SW_HIDE)
+    return bool(_user32x.IsWindowVisible(hwnd)) == bool(show)
 
 
 def minimize(hwnd):

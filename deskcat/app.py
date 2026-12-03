@@ -44,26 +44,13 @@ class DeskCat:
         self.clamp_to_screen()
 
         now = time.perf_counter()
-        self.keys_down = set()
-        self.taps = []                 # (time, paw, label)
-        self.next_paw = 1
-        self.last_input = now
-        self.last_key = -9.0
-        self.last_move = -9.0
-        self.last_mouse = cursor_pos()
+        self.keys_down = set()                        # legacy input_poll.poll / bench tools read these three
         self.buttons = {1: False, 2: False}
-        self.click_t = -9.0
-        self.pet_until = -9.0
-        self.happy_until = -9.0
-        self.hearts = []
-        self.last_heart = -9.0
-        self.sleep_start = None
-        self.password = False
-        self.last_pw_check = 0.0
+        self.last_li = last_input_tick()
+        self.cursor = cursor_pos()
+        behaviour.init_fields(self, now, self.cursor, time.time())   # taps .. password, paused, hidden_until
         self.drag = None
         self.last_sig = None
-        self.last_li = last_input_tick()
-        self.cursor = self.last_mouse
         self.active = False                           # renderer awake (frame deadlines running)
         self.next_frame = 0.0
         self.static_frames = 0
@@ -79,7 +66,7 @@ class DeskCat:
         self._shown = True                            # cat + mouse windows visible (False while hidden)
         self._last_hide_check = 0.0
 
-        self.critter = Critter(self)
+        self.critter = Critter(self, now, bounds=win32.work_area_for_point)
         self.build_menu()                             # native menu: fallback only (styled popup first)
         self.root.bind("<ButtonPress-1>", self.on_press)
         self.root.bind("<B1-Motion>", self.on_drag)
@@ -251,8 +238,7 @@ class DeskCat:
         self._after_visibility_change()
 
     def unhide(self):
-        behaviour.unhide(self, time.perf_counter(), self.cursor)
-        self.input.resync(time.perf_counter(), cursor_pos())
+        behaviour.unhide(self, time.perf_counter(), cursor_pos())   # also resyncs the input source
         self._apply_hidden(time.time())
         self.save()
         self._after_visibility_change()
@@ -261,14 +247,12 @@ class DeskCat:
         return behaviour.is_hidden(self, time.time())
 
     def set_paused(self, on):
-        self.set_settings(paused=bool(on))
-        if not on:
-            self.input.resync(time.perf_counter(), cursor_pos())
+        self.set_settings(paused=bool(on))                 # behaviour.set_paused resyncs input on resume
         if self.tray is not None:
             self.tray.refresh_tip()
 
     def is_paused(self):
-        return bool(self.cfg.get("paused"))
+        return bool(self.paused)
 
     def open_settings(self):
         if self.is_hidden():
@@ -349,8 +333,7 @@ class DeskCat:
     def on_release(self, e):
         try:
             if self.drag and not self.drag[4]:                     # plain click = a little pet
-                self.happy_until = time.perf_counter() + 1.2
-                self.spawn_heart(time.perf_counter())
+                behaviour.cat_clicked(self, time.perf_counter())
             elif self.drag:
                 self.clamp_to_screen()
                 self.save()
@@ -362,14 +345,12 @@ class DeskCat:
 
     # ---------------------------------------------------------- input (input_poll.py / input_raw.py)
     def poll(self, now):
-        """Bench seam (name kept): tray events, then drain the input source and apply its events."""
+        """Bench seam (name kept): tray events, timed-hide expiry, then drain the input source and apply
+        its events (behaviour.step; it ignores reactions while paused or hidden)."""
         if self.tray is not None:
             self.tray.pump()
         self._check_hide_expiry(now)
-        events = self.input.drain(now, self.cursor)
-        if self.cfg.get("paused") or not self._shown:
-            events = [ev for ev in events if ev.kind == "password"]   # paused/hidden: no reactions
-        return input_poll.apply_events_legacy(self, events, now)
+        return behaviour.step(self, now, self.input.drain(now, self.cursor), self.cursor)
 
     # ---------------------------------------------------------- state -> picture (behaviour.py, render.py)
     def state(self, now):
@@ -395,7 +376,7 @@ class DeskCat:
 
     # ---------------------------------------------------------- loop (behaviour.py, scheduler.py)
     def animating(self, now):
-        return behaviour.animating(self, now)
+        return behaviour.animating(self, now, time.time())
 
     def set_active(self, on):
         return scheduler.set_active(self, on)

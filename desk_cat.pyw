@@ -38,7 +38,7 @@ from deskcat.win32 import (LayeredWindow, acquire_single_instance, cursor_pos, g
 
 
 def main():
-    if not acquire_single_instance():                        # already running:
+    if not acquire_single_instance("DeskCat.SingleInstance"):   # already running:
         signal_running_instance()                            # the running copy opens its settings
         return
     app = DeskCat()

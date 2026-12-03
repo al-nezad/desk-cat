@@ -11,6 +11,31 @@ import catart as A
 from .geometry import RW, RH, SS, X0, Y0
 
 LAYER_CACHE = 96               # cached body/keyboard layers per cache (the live cat's LRU size)
+ARENA_BLOCK_SIZE = 262144      # Pillow arena block: 256 KiB (Pillow default 16 MiB)
+ARENA_BLOCKS_MAX = 16          # freed blocks Pillow keeps for reuse (Pillow default 0)
+
+
+def configure_allocator(block_size=ARENA_BLOCK_SIZE, blocks_max=ARENA_BLOCKS_MAX):
+    """Tune Pillow's image-memory arena (process-global) so the per-frame Image.new/reduce/crop buffers
+    reuse freed blocks instead of faulting in fresh pages. Measured by Performance (report 08, Phase 2):
+    removes the ~1000 page faults per frame that some heap histories show (nap frame Normal 3.11 -> 1.77 ms,
+    Big 5.27 -> 3.46 ms), neutral otherwise, +0.5-1.5 MB, pixel output byte-identical.
+    Never raises: returns True if both settings were applied, False otherwise (older Pillow, bad value)."""
+    core = getattr(Image, "core", None)
+    ok = True
+    for name, value in (("set_block_size", block_size), ("set_blocks_max", blocks_max)):
+        fn = getattr(core, name, None)
+        if not callable(fn):
+            ok = False
+            continue
+        try:
+            fn(value)
+        except Exception:
+            ok = False
+    return ok
+
+
+configure_allocator()          # once, at import: the app, golden and bench tools all render through this module
 
 
 class WinCtx(A.Ctx):

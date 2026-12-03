@@ -1,261 +1,99 @@
-# Desk Cat — project brief
+# Desk Cat — project brief (v1.1)
 
-A Windows desktop pet. A small cartoon black cat sits on a little keyboard, always on top of
-other windows, with a transparent background. It reacts to the user's real input:
+A Windows desktop pet. A small cartoon cat sits on a little keyboard, always on top of other windows,
+with a transparent background, and reacts to the user's real input:
 
-- **Keyboard:** every key press makes the cat tap a paw (left and right alternate). Letters and
-  digits pop up as small keycaps above the paws.
-- **Mouse:** a small grey *animal* mouse (not a computer mouse) runs after the cursor while the
-  user moves the real mouse. About 1.4 s after the user stops, it runs back home, just left of
-  the keyboard, and sits facing the viewer (blinking, sniffing, twitching its ears). A mouse
-  click makes it hop. The cat only types; its eyes follow the little mouse.
-- **Petting:** wiggling the cursor over the cat's head, or a plain click on the cat, makes it
-  close its eyes happily, wiggle its head and float hearts.
-- **Napping:** after `nap_after` seconds (default 45) with no input, the cat sleeps: closed eyes,
-  head bob, floating "z". Any input wakes it.
-- **Privacy:** when the focused control is a native Win32 password edit (`ES_PASSWORD`), the cat
-  narrows its eyes to slits and no keycap letters are shown.
+- **Keyboard:** every key press makes the cat tap a paw (left/right alternate). Letters and digits pop up
+  as small keycaps above the paws (at most 4 fully visible; a 5th pushes the oldest out with a short fade).
+- **Mouse:** a small grey *animal* mouse runs after the cursor while the user moves the real mouse. About
+  1.4 s after the user stops, it runs home (left of the keyboard) and sits facing the viewer (blinks, sniffs,
+  twitches its ears). A click makes it hop. It stays inside the monitor's work area and never overshoots
+  home. **Only real key presses make the cat type** — clicks, the wheel and pushing the cursor against a
+  screen edge do not.
+- **Petting:** wiggling the cursor over the cat's head, or a plain click on the cat → happy closed eyes,
+  head wiggle, floating hearts.
+- **Napping:** after `nap_after` seconds (15–300, default 45) without input the cat sleeps (closed eyes,
+  head bob, z's). Any input wakes it. Transitions (idle, nap, petting, look) are smoothed, no jumps.
+- **Privacy:** in a native Win32 password edit (`ES_PASSWORD`) the eyes narrow and no letters are shown —
+  checked at every key press. Letters exist only as A–Z/0–9 labels for < 1 s; nothing is logged, stored
+  or sent. No network code.
+- **Settings window** (tray left-click, popup "Open settings…", or launching the app a second time):
+  Look (8 coats with live previews, size Mini/Small/Normal/Big, 4 desk colours), Behaviour (key letters,
+  green screen, Start with Windows, Pause reactions, nap slider), About. Borderless custom title bar,
+  Windows 11 rounded corners, Nunito font, Hugeicons sidebar.
+- **Tray icon** (cat head in the current coat) and a **styled right-click popup** (on the cat or the tray):
+  Open settings…, Hide cat / Show cat, Pause reactions, Move to bottom-right, Quit.
+- **Hide / pause:** "Hide cat for 1 hour" (persisted wall-clock deadline), "Hide cat" from the popup
+  (until shown; without a tray icon it becomes a 1-hour hide), "Pause reactions" (persisted; the cat
+  still naps; drag, popup and click-to-pet still work).
+- The renderer sleeps while the session is locked or the display is off.
 
-The visual style comes from a 28 s promo reel made earlier in the same session
-(`C:\PC\cat_reel\cat_reel.py` → `reel.mp4`, drawn with Pillow and encoded with FFmpeg). The app
-reuses that drawing code.
+## Run
+- Source: `pythonw desk_cat.pyw` (or `Start Desk Cat.bat`); `python desk_cat.pyw` shows errors.
+  Needs Windows 10/11, Python 3.13, `pillow` (13.0.0). Only `ctypes` for Win32 — no pywin32/pynput/numpy.
+- Release: `DeskCat-<version>-windows-x64.exe` from GitHub releases (unsigned → SmartScreen warns once).
+- Tests: `python tests/run_all.py` (stdlib unittest; headless: no visible window, no input injection,
+  settings isolated in a temp APPDATA). CI runs the same suite before every build.
 
-## Files
-
-| File | Role |
+## Layout
+| Path | Role |
 |---|---|
-| `desk_cat.pyw` | The app (867 lines). Win32 layered windows, input polling, state machine, rendering, the animal mouse, menu and settings. |
-| `catart.py` | Drawing primitives trimmed from the reel renderer (`cat_reel.py`): `Ctx`, `COATS`/`coat`, `DESKS`, `silhouette`, `draw_eye`, `draw_paws`, `draw_keypops`, `draw_extras`, `bezier`, `font` and small easing helpers. The reel-only code (scenes, titles, audio, background) and its numpy import were removed. |
-| `Start Desk Cat.bat` | Launcher: `start "" pythonw "%~dp0desk_cat.pyw"` (no console window). |
-| `VERSION` | Release series as `MAJOR.MINOR` (e.g. `1.0`). The patch number comes from git tags. |
-| `.github/workflows/release.yml` | CI: builds the Windows `.exe`, macOS `.dmg` and Linux `.deb` and publishes a GitHub release. |
-| `packaging/next_version.py` | Prints the next version: highest `vMAJOR.MINOR.N` tag + 1 (or `.0`). |
-| `packaging/smoke_test_windows.py` | CI check: the exe must show a layered + toolwindow + topmost window within 30 s and stay up. |
-| `packaging/build_deb.sh` | Wraps the Linux PyInstaller binary into a `.deb` (`/opt/desk-cat`, `/usr/bin/desk-cat`, `.desktop`). |
-| `.gitattributes` | `* -text`: no line-ending conversion, so the app sources stay byte-identical to the checkpoint. |
+| `desk_cat.pyw` | Entry point (never renamed: users' Startup shortcuts point at it). Single instance (`DeskCat.SingleInstance` mutex); a second launch signals the running copy to open its settings. Re-exports names the dev/bench tools use. |
+| `catart.py` | Drawing primitives from the promo reel: `Ctx`, `COATS`, `DESKS`, `rim()`, silhouette, eyes, paws, keycaps, z's, hearts. |
+| `deskcat/app.py` | `DeskCat`: wiring, the bench facade (`state/render/poll/tick/draw_frame/...` looked up at call time), `start()/stop()`, and `contracts.AppController` for the UI. |
+| `deskcat/contracts.py` | Shared types: `InputEvent`, `InputSource`, `AppController`, `FrameState`. |
+| `deskcat/win32.py` | All ctypes declarations; `LayeredWindow`; monitors/DPI/work area; `HostWindow`/`TrayHost`/`DisplayWatcher` (own thread + message loop; lock/display/theme/display-change events); single-instance helpers; `show_window`, `reassert_topmost`. |
+| `deskcat/input_poll.py` | `PollInputSource` (default backend): `GetLastInputInfo`-gated key scan; quick presses only from `GetAsyncKeyState` bit 0; moves from a 2 px threshold; clicks/wheel → activity. |
+| `deskcat/input_raw.py` | `RawKeyboardSource`: Raw Input keyboard on its own thread + message-only window (`RIDEV_INPUTSINK`), repeat suppression, falls back to polling. Setting `input_backend: "raw"`. |
+| `deskcat/privacy.py` | Label whitelist (A–Z/0–9), redaction, `password_focused()`. |
+| `deskcat/behaviour.py` | Pure cat behaviour: event → state (`step`), frame state, smoothing (`_Tween`), hearts, nap, pause/hide. |
+| `deskcat/critter.py` | The animal mouse: critically damped chase, monitor bounds, home, hop, its click-through window. |
+| `deskcat/render.py`, `mouse_art.py` | Cat rendering (pure core `render_cat`, cached body/keyboard layers, Pillow allocator tuning) and the mouse sprites (`render_mouse`). |
+| `deskcat/previews.py`, `uiicons.py` | Settings previews, coat tiles, tray icons (own caches); Pillow-only Hugeicons rasteriser. |
+| `deskcat/scheduler.py`, `frame_timer.py`, `timing.py` | Fixed 60 fps deadlines; `Waker` (one coalesced cross-thread wake, one tick chain); high-resolution waitable timer (fallback: `after()` + `timeBeginPeriod`); renderer sleeps when nothing animates; frame errors advance the deadline and log type+file:line only. |
+| `deskcat/ui_*.py`, `tray.py`, `assets/` | Settings window, Pillow-drawn widgets, theme, styled popup, tray wrapper; Nunito (OFL) and Hugeicons (MIT) licences in `assets/`. `ui_menu.py` = native fallback menu. |
+| `deskcat/config.py` | Settings schema v2: validation per key (bad values → defaults, never crash), BOM tolerant, corrupt file kept as `.bad-*`, atomic save with retry, stale temp cleanup. |
+| `deskcat/startup.py`, `paths.py` | Start-with-Windows shortcut (known-folder path, full System32 PowerShell, async); resource paths (`sys._MEIPASS`). |
+| `tests/` | 423 unit/integration tests incl. golden-frame manifest (308 frames), v1.0.2 behaviour traces. |
+| `.github/workflows/` | `release.yml` (push to `main` → tests → exe/dmg/deb → GitHub release), `tests.yml` (dev branches). |
 
-Dependencies: Windows 10/11, Python 3 (currently the Microsoft Store Python 3.13) and `pillow`.
-Uses only `ctypes` for Win32; no pywin32, no pynput, no numpy.
+Threading rules: only the Tk thread touches tkinter. Background threads (frame timer, raw input) wake it
+only through `scheduler.Waker.wake` (cross-thread `root.after`). Never call tkinter from a ctypes WNDPROC
+on the Tk thread (crashes the process). Tray/watcher threads queue events that `poll()` pumps each tick
+(they must not use the Waker: it blocks until the Tk thread serves it).
 
-Run: double-click `Start Desk Cat.bat`, or `pythonw desk_cat.pyw`. Use `python desk_cat.pyw` to
-see stderr (per-frame exceptions are caught and printed so the pet never dies). Or download
-`DeskCat-<version>-windows-x64.exe` from the GitHub releases (no Python needed).
+Coordinates: cat geometry is authored in the reel's 1080×1920 space; the window shows the crop
+`X0, Y0, RW, RH = 150, 640, 810, 840` scaled by `k` (`SIZES = Big 0.35, Normal 0.24, Small 0.18, Mini
+0.13`), supersampled `SS = 3`. The keyboard faces the cat (space bar at the top edge, under the paws).
 
-Repository: https://github.com/al-nezad/desk-cat (public).
+Settings: `%APPDATA%\DeskCat\settings.json` (Microsoft Store Python virtualizes this under
+`%LOCALAPPDATA%\Packages\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\LocalCache\Roaming\DeskCat\`;
+the exe uses the real `%APPDATA%`). Keys: coat, size, desk, letters, green, x, y, nap_after, paused,
+hidden_until, input_backend (`poll` default | `raw`), first_run, schema.
 
-Stable baseline: `C:\PC\desk_cat_checkpoint_2026-12-03_optimised\` (read-only, with
-`BENCHMARKS.md` and `MANIFEST.sha256`). Original pre-optimisation source:
-`C:\PC\desk_cat_backup_original\`. Dev tools, golden reference frames and the next-phase proposal
-(`PROPOSAL_next_phase.md`): `C:\PC\desk_cat_dev\`. This `CLAUDE.md` was updated after the
-checkpoint (build/release section), so it differs from the checkpoint copy; the app sources do not.
+## Build and release
+- `VERSION` holds `MAJOR.MINOR` (`1.1`); every push to `main` publishes `v<MAJOR.MINOR>.<n>` (n = last tag
+  in the series + 1). CI: compile check, `tests/run_all.py`, stamps `deskcat/_version.py`, PyInstaller
+  (`--add-data assets`), smoke test (cat window must reach full size; prints the exe manifest / DPI
+  awareness), then the release. Only the release job has a write token.
+- macOS `.dmg` / Linux `.deb` are built but do not run (Windows-only APIs).
 
-## Build and release (GitHub Actions)
-- **Trigger:** every push to `main` (also runnable by hand: Actions → "Build and release" → Run
-  workflow). Runs are serialized (`concurrency: release`), so versions never collide.
-- **Version:** `VERSION` holds `MAJOR.MINOR`; the release is `v<MAJOR.MINOR>.<patch>`, where patch is
-  the highest existing tag in that series + 1 (first one `.0`). Nothing is committed back, so local
-  clones never diverge. To start a new series, edit `VERSION` (e.g. `1.1`) and push.
-- **Jobs:** `version` → `windows`, `macos`, `linux` in parallel → `release` (only if all three
-  succeed, so a failed build never leaves an empty tag). Pins: Python 3.13, Pillow 13.0.0,
-  PyInstaller 6.22.3; `--exclude-module numpy` everywhere.
-  - **windows** (`windows-latest`): `pyinstaller --onefile --windowed --name DeskCat`, then the smoke
-    test, then `DeskCat-<v>-windows-x64.exe`.
-  - **macos** (`macos-latest`, arm64): `.app` bundle → `DeskCat-<v>-macos-arm64.dmg` (`hdiutil`, UDZO,
-    with an Applications link).
-  - **linux** (`ubuntu-latest`): one-file binary → `desk-cat_<v>_amd64.deb`.
-  - **release:** `gh release create v<v>` with the three files, a note and generated notes.
-- **macOS and Linux builds are experimental and do not run.** The app calls Windows APIs directly
-  (`ctypes.windll` user32/gdi32/kernel32/winmm/shcore, layered windows, `GetAsyncKeyState`), so it
-  exits on launch elsewhere. The packages exist to keep the packaging pipeline tested until a port
-  (window, input and timer layers) is done. The release notes say so.
-- **Exe notes:**
-  - Not code-signed: SmartScreen warns on first run.
-  - The exe uses the real `%APPDATA%\DeskCat\settings.json` (no Store-Python virtualization), so
-    settings from the Store-Python install do not carry over.
-  - "Start with Windows" works without code changes: in the frozen build `pythonw.exe` is not next to
-    the exe, so the shortcut targets the exe itself. Its argument and "Start in" point into the
-    temporary `_MEI…` folder; the app ignores `argv`, and Explorer still launches a shortcut whose
-    start folder is missing (tested with a plain shortcut; not yet tested end-to-end with the
-    exe's own shortcut). If the exe is moved, re-tick the option.
-  - The performance numbers below were measured on the source run under Store Python, not the exe.
-- Local build (optional): `pip install pillow==13.0.0 pyinstaller==6.22.3`, then
-  `pyinstaller --onefile --windowed --name DeskCat --exclude-module numpy desk_cat.pyw`. Close any
-  running Desk Cat first: the single-instance mutex makes a second copy exit at once, which looks
-  like a crash.
-
-## Architecture
-
-### Windows (Win32 via ctypes)
-- **Cat window:** the Tk root, `overrideredirect(True)`. Its real HWND is
-  `GetParent(root.winfo_id())`. The extended style gets
-  `WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST` (no taskbar button). It is clickable
-  wherever pixels are opaque, for drag and the right-click menu.
-- **Mouse (critter) window:** a `tk.Toplevel` with the same treatment plus
-  `WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`, so it is fully click-through and never steals focus.
-- **Pixels:** `LayeredWindow.show(img, x, y)` converts a PIL RGBA image to premultiplied BGRA
-  (`img.convert("RGBa").tobytes("raw", "BGRa")`), memmoves it into a top-down 32-bit DIB section
-  and calls `UpdateLayeredWindow(..., ULW_ALPHA)`. Tk never paints these windows. Position is
-  passed in each `show` call, and while dragging `SetWindowPos` moves the window instantly.
-- Both windows are re-asserted `HWND_TOPMOST` every 2 s, and right after a click on the cat
-  (clicking raises the cat's window over the mouse's).
-- `SetProcessDpiAwareness(2)` (per-monitor) so cursor and window coordinates are physical pixels.
-- `timeBeginPeriod(1)` is held only while the renderer is awake (`DeskCat.set_active`). Calls are
-  always balanced, including on quit and in `main()`'s `finally`.
-- Single instance via the named mutex `DeskCat.SingleInstance`.
-
-### Coordinate systems
-- **Reel space:** all cat and keyboard geometry is authored in the reel's 1080×1920 frame
-  coordinates (cat head about (570, 880), keyboard x 276–934, y 1308–1458). The window shows the
-  crop `X0, Y0, RW, RH = 150, 640, 810, 840` scaled by `k` (a size preset):
-  `SIZES = {"Big": 0.35, "Normal": 0.24, "Small": 0.18, "Mini": 0.13}`.
-  `WinCtx.T(x, y) = ((x - X0)·k·SS, (y - Y0)·k·SS)`. `to_reel()` maps screen to reel space (used
-  for eye tracking and head hit-testing; `HEAD = (570, 870)`, radius 175).
-- **Critter space:** a 180×180 canvas with the feet at y = 172, scaled by `k·CRIT_SCALE`
-  (`CRIT_SCALE = 1.25`). `CritCtx.T` has no offset. The critter's screen position `(px, py)` is
-  its feet point.
-- **Supersampling:** everything is drawn at `SS = 3`, then `img.reduce(SS)` gives the
-  anti-aliasing.
-
-### Main loop (`DeskCat.tick`, scheduled with `root.after`)
-The cursor is read once per tick (`self.cursor`). Then:
-1. `poll(now)`:
-   - **Keys:** reads `GetLastInputInfo` (one call). Only if that timestamp changed, or keys are
-     still held, does it scan all virtual keys with `GetAsyncKeyState` and diff against
-     `keys_down`. A newly pressed key becomes a tap `(time, paw, label)`.
-   - **Quick taps:** if input happened, no key is down, nothing was released, the cursor did not
-     move and no mouse button is down, it counts as a press+release that fell between polls and
-     becomes an unlabeled tap.
-   - **Mouse:** cursor movement sets `last_move`; movement over the head starts petting. Button
-     down-edges set `click_t`. The password check runs every 0.3 s.
-2. `critter.update(now)`: chase physics (below).
-3. `animating(now)` decides whether anything on screen can change. That covers: drag, taps,
-   hearts, the mouse moving or chasing, a hop, petting, napping, tail sway (always for 6 s
-   after input, then a 2.2 s burst every 7 s), a cat blink, or the sitting mouse's
-   blink/sniff/ear-twitch windows. Shared timing windows are constants (`CAT_BLINK`,
-   `TAIL_BURST`, `MOUSE_*`) used by both the animation code and the scheduler.
-4. **Renderer awake** (`set_active(True)`): fixed 60 fps deadlines (`FRAME = 1/60`,
-   `next_frame += FRAME`, no drift; after a stall it resyncs instead of bursting). The loop
-   wakes at each deadline plus once midway for input, so input is polled at about 120 Hz with
-   no 4 ms wake-ups. `draw_frame` builds `state(now)` only on deadlines.
-5. **Frame skipping:** `signature(S)` is a tuple of quantized state. The cat is re-rendered and
-   pushed only when it changes, and `critter.draw` redraws and pushes only when its image or
-   position changed. After two unchanged frames with nothing animating, the renderer sleeps
-   (`set_active(False)`), and input is then polled every 16 ms (`IDLE_POLL_MS`).
-6. `state(now)` builds a dict `S`: coat, desk, head offset, eye mode (open / blink / slit /
-   happy / closed), look target, paw lifts `lp`/`rp`, keycap pops, z's, hearts, click, tail
-   `wag`.
-
-### Rendering the cat (`DeskCat.render`), about 1.4 ms per frame
-Draw order: optional green-screen fill → tail (per frame) → body layer (cached) → face (eyes,
-nose, whiskers; per frame) → keyboard (cached) → paws → effects layer (keycap pops, z's, hearts).
-- **Caches:** `self.cached(key, build)` is an LRU (`OrderedDict`, 96 entries) holding cropped
-  RGBA layers plus offsets, composited with `alpha_composite`.
-  - Body key: `("body", coat, k, hx, hy)`, where `hx, hy` is the rounded head offset. This layer holds the
-    silhouette, an outline pass, coat patches clipped through an "L" mask, inner ears and arm
-    lines.
-  - Keyboard key: `(desk, k)`. The keyboard has 62 rounded keycaps and was the biggest cost
-    before caching. The keyboard faces the cat, so its key layout is drawn rotated 180° from the
-    viewer's side: space bar at the top edge under the paws, as in the promo reel (v1.0.2;
-    earlier versions had it at the bottom).
-- **Effects layer:** fading items go on a separate transparent layer and are alpha-composited.
-  `ImageDraw` on RGBA overwrites alpha instead of blending, so drawing them directly punched
-  holes in the cat.
-- **Lines:** `WinCtx.line` overrides PIL's `joint="curve"` (one pie-slice per vertex, slow) with
-  a plain polyline plus dot joints.
-- **Dark coats:** they get a grey rim (`outline = (78, 78, 78)`) so they stay visible on dark
-  desktops.
-
-### The animal mouse (`Critter`)
-- **Poses:** `draw_mouse_sitting` (front-facing: big round pink-lined ears, bead eyes, muzzle,
-  little hands, tail curl) and `draw_mouse_running` (side view facing right; legs cycle on phase
-  `ph`, tail wave, body bob). For leftward motion the image is mirrored with `FLIP_LEFT_RIGHT`.
-- **Physics:**
-  - **Target:** while chasing (moved within 1.4 s and not dragging the cat), the target is the
-    cursor plus `(0.45·side, 1.05·side)`. Otherwise it is `home()`, the left of the keyboard in
-    the cat window.
-  - **Velocity:** it eases toward `dir · min(1700, dist·7)` px/s with factor
-    `1 - exp(-dt·10)`, which is frame-rate independent.
-  - **Pose switching:** hysteresis, running above 60 px/s and sitting below 25 px/s. It faces
-    the sign of `vx` when `|vx| > 30`.
-  - **Leg phase:** advances with distance covered (`speed·dt / (side·0.11)`).
-  - **Home:** when not chasing and within 3 px, it snaps to home, so it follows the cat when the
-    cat is dragged.
-- **Hop on click:** a `sin` arc over 0.35 s, `0.2·side` high.
-
-### UI and settings
-- **Drag:** left-drag moves the cat (4 px threshold). A plain left click counts as a pet.
-- **Right-click menu:**
-  - Coat (pepper, gold, calico, greywhite, silver, mochi, luna, tortie)
-  - Size
-  - Desk colours (classic, mint, navy, pink)
-  - Show key letters
-  - Green screen
-  - Start with Windows (creates or removes `Desk Cat.lnk` in the user's Startup folder via a
-    PowerShell `WScript.Shell` call)
-  - Move to bottom-right
-  - Quit
-- **Settings:** JSON with `coat, size, desk, letters, green, x, y, nap_after`. The code writes to
-  `%APPDATA%\DeskCat\settings.json`, **but** Microsoft Store Python virtualizes AppData writes,
-  so the real file is at
-  `%LOCALAPPDATA%\Packages\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\LocalCache\Roaming\DeskCat\settings.json`.
-  The Startup shortcut, written by a child PowerShell, does land in the real Startup folder
-  (verified).
-
-## Performance (measured on the user's machine, 2026-12-03 optimisation pass)
-Medians of 3 interleaved 6 s runs after a 1.5 s warm-up, with synthetic input (F24 key at 8/s,
-injected mouse moves at about 125 Hz).
-| Situation | CPU (one core) | Render loop |
+## Measured (2026-12-04, this PC, Normal size; see the dev benchmark record for method)
+| | v1.0.2 | v1.1 |
 |---|---|---|
-| Idle (animations at 60 fps, renderer sleeps between them) | ~7 % | 60.0 fps on deadlines, sd 0.55 ms |
-| Typing / mouse chasing / both | ~21–22 % | 60 fps, 1 % low ~54 fps, frame-time sd ~0.75 ms |
-| Cat render | ~1.4–2.0 ms per frame (median) | |
-
-Memory (median of 3 fresh launches): about 20 MB private bytes, 38 MB working set, 20 MB
-private working set, 5 threads. Before the numpy removal it was 767 MB private (mostly
-reserved commit), 49 MB working set, 27 MB private working set and 28 threads.
-
-Tried and rejected, both measured: caching the running-mouse sprites (saves at most about 0.65 %
-CPU for +4–12 MB) and merging the body and keyboard into one cached layer (slower: the merged
-bounding box blends about 59 % more pixels).
-
-History: the first version used ~27 % idle and ~48 % active at 30 fps. The fixes were the cached
-keyboard and body layers, the cheap line joints, `RGBa` premultiply, frame skipping by
-signature, `GetLastInputInfo` gating of the 248-key scan, and burst tail sway.
+| Render deadlines (loopcheck) | 59.8 fps, sd 2.00 ms | 60.0 fps, sd 0.80 ms |
+| First key after renderer sleep, max | 25.1 ms | 12.8 ms |
+| Typing+chase extra taps (3 runs ×2) | 0–4 per run | 0 |
+| Typing+chase key latency p95 | 16–138 ms | 15–16 ms |
+| Idle CPU, isolated in-process (idleprof) | 8.4 % | 8.5 % (old timer) / 9.5 % (high-res timer) |
+| Active CPU, bench2 (noisy machine) | 20–23 % | 19–24 % |
+| Memory: private / working set / threads | 21.4 MB / 38.9 MB / 5 | 25.8 MB / 43.9 MB / 9 |
 
 ## Known limitations
-- Password detection only sees native Win32 `Edit` controls. Browsers, Electron and UWP apps are
-  not detected, so the user can turn off "Show key letters" when screen sharing.
-- Mouse wheel scrolling changes `GetLastInputInfo`. With no key down and no cursor move, it is
-  counted as an unlabeled paw tap.
-- Key polling, not a hook. A key pressed and released between two polls becomes an unlabeled
-  tap. Keys pressed while an elevated (admin) window has focus may not be seen.
-- Windows only. Multi-monitor works through virtual-screen metrics, but mixed-DPI setups have
-  not been tested.
-- Tk handles the event loop. Rendering runs on the UI thread, so a slow frame delays input
-  polling.
-- `catart.py` is a trimmed copy of part of `cat_reel.py`. A change to one is not reflected in
-  the other.
-- While the renderer sleeps, input is polled with `after(16)` without the 1 ms timer. If no
-  other program on the PC raises the timer resolution, idle polling can stretch to about 31 ms.
-  On the test machine, the first key after sleep measured 4 ms median and 14 ms max.
-- An intermittent "missed press, then extra tap" pattern is pre-existing and comes from the
-  polling heuristics: about 1 run in 3 of typing while moving the mouse, with one key matched
-  about 130 ms late. Left alone on purpose; Raw Input would fix it.
-
-## Privacy stance
-Keys are read only to animate the paws and show the pressed letter for under a second. Nothing
-is logged, stored or sent anywhere. No network code.
-
-## Ideas discussed / possible next steps
-- System-tray icon (pystray) for the menu.
-- Exact key events: the next-phase proposal (`C:\PC\desk_cat_dev\PROPOSAL_next_phase.md`)
-  recommends Raw Input (`RegisterRawInputDevices` + `RIDEV_INPUTSINK`, event-driven) with the
-  current polling as fallback, plus frame-pacing work (GC check, high-resolution waitable timer,
-  optional vblank alignment). Low-level hooks (`WH_KEYBOARD_LL`) were rejected: a stalled Python
-  delays everyone's typing, and antivirus flags them. Not implemented yet; awaiting approval.
-- More cat reactions: following the mouse around the screen, catching it, reacting to
-  Backspace/Enter, typing-speed moods.
-- ~~Package as a single `.exe` (PyInstaller)~~: done, see "Build and release".
-- Port to macOS and Linux so the `.dmg` and `.deb` actually run.
-- Move rendering to a GPU or vector backend (e.g. Skia, or a WebView with SVG) for even lower
-  CPU.
+- Password detection sees native Win32 edits only (not browsers/Electron/UWP); turn off key letters when sharing.
+- Raw Input is built in but off by default (`input_backend: "poll"`): it passed injected-key live tests but
+  has not been tried with a real hardware keyboard session by the user. Keys typed in elevated (admin)
+  windows may not be seen by either backend.
+- The high-resolution frame timer costs about +1 point of idle CPU in exchange for steadier frame pacing.
+- Opening the settings window costs ~40–55 ms once (a ~3-frame hitch of the cat).
+- Mixed-DPI multi-monitor setups are untested on real hardware.

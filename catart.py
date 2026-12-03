@@ -54,6 +54,15 @@ COATS = {
 }
 
 
+DARK_RIM = (78, 78, 78)                  # soft grey rim for dark coats, so they stay visible on dark desktops
+
+
+def rim(C):
+    """Outline colour actually drawn around the body and tail: dark coats without their own outline get
+    DARK_RIM. (Replaces the old import-time patch of COATS[...]["outline"]; COATS stays as authored.)"""
+    return DARK_RIM if not C["light"] and C["outline"] == C["base"] else C["outline"]
+
+
 DESKS = {
     "classic": dict(case=(30, 30, 30), key=(250, 247, 240), mod=(226, 220, 208), acc=(242, 166, 90),
                     mouse=(251, 247, 239), wheel=(242, 166, 90)),
@@ -211,7 +220,7 @@ def draw_extras(c, S):
     for age, i in S["zs"]:
         a = int(255 * (1 - smooth((age - 0.6) / 0.4)))
         f = font(FONT_T, int(c.R(30 + 14 * i)))
-        X, Y = c.T(690 + 30 * i + 20 * math.sin(age * 4), 820 - 110 * age - 40 * i)
+        X, Y = c.T(690 + 30 * i + 20 * math.sin(age * 4), 840 - 110 * age - 40 * i)   # 840: top z stays inside the window
         c.d.text((X, Y), "z", font=f, fill=(27, 27, 27, a), anchor="mm")
     for age, hx in S["hearts"]:
         a = int(255 * (1 - smooth((age - 0.5) / 0.5)))

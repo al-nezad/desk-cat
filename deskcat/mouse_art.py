@@ -1,7 +1,12 @@
-"""The animal mouse's two poses, drawn in its 180x180 canvas units."""
+"""The animal mouse's two poses, drawn in its 180x180 canvas units, and the sprite build (render_mouse)."""
 import math
 
+from PIL import Image
+
 import catart as A
+
+from .geometry import SS
+from .render import CritCtx
 
 GREY, GREY_D, BELLY = (152, 150, 160), (100, 98, 110), (228, 224, 228)
 PINK, PINK_D, BEAD, WHITE = (244, 168, 178), (214, 120, 136), (20, 20, 24), (255, 255, 255)
@@ -63,3 +68,24 @@ def draw_mouse_running(c, ph):
     c.ell(142, 112 + bob, 1.7, 1.7, WHITE)
     for dy, ang in ((-3, -6), (1, 0), (5, 6)):
         c.line([(160, 126 + dy + bob), (178, 126 + dy + ang + bob)], (118, 116, 126), 1.3, caps=False)
+
+
+def render_mouse(mode, blink, sniff, ear, ph, face, kc, s):
+    """The mouse sprite for Critter.draw: returns (img, xoff), img RGBA straight alpha.
+
+    mode "sit": s x s px, drawn facing you (blink/sniff/ear used, ph/face ignored), xoff 0.
+    mode "run": (s + 1) x s px, side view at leg phase ph, mirrored when face < 0 (blink/sniff/ear
+    ignored). The running whiskers reach x ~178.6 of the 180-unit canvas, so one extra px column keeps
+    them from being cut at some sizes; when mirrored the sprite is shown 1 px further left (xoff -1), so
+    every pixel lands exactly where the s x s sprite put it. Show the sprite at x = int(px - s / 2) + xoff.
+    kc = app.k * CRIT_SCALE, s = Critter.side()."""
+    pad = 1 if mode == "run" else 0
+    img = Image.new("RGBA", ((s + pad) * SS, s * SS), (0, 0, 0, 0))
+    c = CritCtx(img, kc)
+    if mode == "sit":
+        draw_mouse_sitting(c, blink, sniff, ear)
+    else:
+        draw_mouse_running(c, ph)
+        if face < 0:
+            img = img.transpose(Image.FLIP_LEFT_RIGHT)
+    return img.reduce(SS), (-pad if mode == "run" and face < 0 else 0)

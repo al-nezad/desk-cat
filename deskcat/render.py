@@ -1,16 +1,16 @@
 """Cat rendering: drawing contexts, cached body/keyboard layers, the per-frame render and its signature.
 
-Functions taking `self` receive the DeskCat app (moved verbatim from DeskCat methods)."""
+The core is pure (no app object): render_cat(S, k, green, cache), cached_layer(), body_layer(),
+keyboard_layer(), win_size(k). previews.py uses it with its own cache. The functions taking `self`
+(signature, cached, build_body, build_keyboard, render) are the DeskCat facade and keep their old
+signatures; they only pass the app's k / cfg["green"] / cache to the pure core."""
 from PIL import Image, ImageDraw
 
 import catart as A
 
-from .geometry import RW, RH, SS, X0, Y0  # noqa: F401  (RW/RH used via app.win_size)
+from .geometry import RW, RH, SS, X0, Y0
 
-# give dark coats a soft grey rim so they stay visible on dark desktops
-for _c in A.COATS.values():
-    if not _c["light"] and _c["outline"] == _c["base"]:
-        _c["outline"] = (78, 78, 78)
+LAYER_CACHE = 96               # cached body/keyboard layers per cache (the live cat's LRU size)
 
 
 class WinCtx(A.Ctx):
@@ -50,25 +50,45 @@ def signature(self, S):
     return (S["coat"], S["desk"], S["eyes"], look, tuple(map(r, S["head"])), r(S["lp"]), r(S["rp"]), len(S["pops"]), len(S["zs"]), len(S["hearts"]),
             S["click"] is not None, S["wag"], self.k, self.cfg["green"], self.x, self.y)
 
-def cached(self, key, build, limit=96):
-    hit = self.cache.get(key)
+def win_size(k):
+    """Cat window size in px for size factor k (same expression as DeskCat.win_size)."""
+    return int(RW * k), int(RH * k)
+
+
+def cached_layer(cache, key, k, build, limit=LAYER_CACHE):
+    """LRU (an OrderedDict) of cropped RGBA layers drawn at supersample: returns (layer, (x, y))."""
+    hit = cache.get(key)
     if hit is not None:
-        self.cache.move_to_end(key)
+        cache.move_to_end(key)
         return hit
-    w, h = self.win_size()
+    w, h = win_size(k)
     img = Image.new("RGBA", (w * SS, h * SS), (0, 0, 0, 0))
-    build(img, WinCtx(img, self.k))
+    build(img, WinCtx(img, k))
     box = img.getbbox() or (0, 0, 1, 1)
     hit = (img.crop(box), box[:2])
-    self.cache[key] = hit
-    while len(self.cache) > limit:
-        self.cache.popitem(last=False)
+    cache[key] = hit
+    while len(cache) > limit:
+        cache.popitem(last=False)
     return hit
 
+
+def cached(self, key, build, limit=96):
+    return cached_layer(self.cache, key, self.k, build, limit)
+
+
 def build_body(self, img, c, coat_key, hx, hy):
+    return body_layer(img, c, coat_key, hx, hy)
+
+
+def build_keyboard(self, img, c, desk):
+    return keyboard_layer(img, c, desk)
+
+
+def body_layer(img, c, coat_key, hx, hy):
     C = A.COATS[coat_key]
-    if C["outline"] != C["base"]:
-        A.silhouette(c, c.d, C["outline"], 3.5, hx, hy)
+    rim = A.rim(C)
+    if rim != C["base"]:
+        A.silhouette(c, c.d, rim, 3.5, hx, hy)
     mask = Image.new("L", img.size, 0)
     A.silhouette(c, ImageDraw.Draw(mask), 255, 0, hx, hy)
     layer = Image.new("RGB", img.size, C["base"])
@@ -84,7 +104,7 @@ def build_body(self, img, c, coat_key, hx, hy):
     c.line(A.bezier((500, 1075), (482, 1150), (498, 1230), (512, 1282)), det, 4)
     c.line(A.bezier((640, 1075), (658, 1150), (642, 1230), (628, 1282)), det, 4)
 
-def build_keyboard(self, img, c, desk):
+def keyboard_layer(img, c, desk):
     D = A.DESKS[desk]
     c.rrect(276, 1308, 934, 1458, 20, D["case"])
     c.rrect(276, 1440, 934, 1458, 8, tuple(int(v * 0.75) for v in D["case"]))
@@ -109,22 +129,29 @@ def build_keyboard(self, img, c, desk):
     key(826, 1428, 916, 1438, 4, D["mod"])
 
 def render(self, S, now):
-    w, h = self.win_size()
+    return render_cat(S, self.k, self.cfg["green"], self.cache)
+
+
+def render_cat(S, k, green, cache, limit=LAYER_CACHE):
+    """One cat frame (RGBA, straight alpha, window size for k) from frame state S. `cache` is an
+    OrderedDict owned by the caller (the live app's, or a preview renderer's own)."""
+    w, h = win_size(k)
     img = Image.new("RGBA", (w * SS, h * SS), (40, 40, 40, 0))
-    c = WinCtx(img, self.k)
-    if self.cfg["green"]:
+    c = WinCtx(img, k)
+    if green:
         img.paste((33, 180, 85, 255), (0, 0, img.size[0], img.size[1]))
     C = A.COATS[S["coat"]]
+    rim = A.rim(C)
     hx, hy = round(S["head"][0]), round(S["head"][1])
     # tail (sways every frame, cheap)
     wag = S["wag"]
     tail = A.bezier((680, 1210), (800, 1230), (780, 1075 + wag * 0.3), (868, 1062 + wag), 16)
-    if C["outline"] != C["base"]:
-        c.line(tail, C["outline"], 38)
+    if rim != C["base"]:
+        c.line(tail, rim, 38)
     c.line(tail, C["tail"], 32)
     # body + head silhouette with patches (cached per head offset)
-    layer, pos = self.cached(("body", S["coat"], self.k, hx, hy),
-                             lambda im, cc: self.build_body(im, cc, S["coat"], hx, hy))
+    layer, pos = cached_layer(cache, ("body", S["coat"], k, hx, hy),
+                              k, lambda im, cc: body_layer(im, cc, S["coat"], hx, hy), limit)
     img.alpha_composite(layer, pos)
     # face
     for (ex, ey), col in zip((A.EYE_L, A.EYE_R), C["eyes"]):
@@ -136,12 +163,12 @@ def render(self, S, now):
         for dy, ang in ((-6, -10), (4, 0), (14, 10)):
             c.line([(x0 + hx, 960 + dy + hy), (x0 + sgn * 46 + hx, 960 + dy + ang + hy)], wcol, 2, caps=False)
     # keyboard (cached)
-    layer, pos = self.cached(("kb", S["desk"], self.k), lambda im, cc: self.build_keyboard(im, cc, S["desk"]))
+    layer, pos = cached_layer(cache, ("kb", S["desk"], k), k, lambda im, cc: keyboard_layer(im, cc, S["desk"]), limit)
     img.alpha_composite(layer, pos)
     A.draw_paws(c, S)
     if S["pops"] or S["zs"] or S["hearts"]:
         fx = Image.new("RGBA", img.size, (0, 0, 0, 0))
-        fc = WinCtx(fx, self.k)
+        fc = WinCtx(fx, k)
         A.draw_keypops(fc, S)
         A.draw_extras(fc, S)
         img.alpha_composite(fx)

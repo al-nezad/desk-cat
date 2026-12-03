@@ -327,6 +327,29 @@ class PopupTests(unittest.TestCase):
         self.assertIn("Show cat", [i.label for i in self.items(ctl, hidden=True)])
         self.assertFalse(any("Ctrl" in i.label for i in self.items(ctl)))      # no hotkey hint
 
+    def test_hide_label_without_tray(self):
+        ctl = FakeController()
+        ctl.tray = False
+        labels = [i.label for i in self.items(ctl)]
+        self.assertIn("Hide cat for 1 hour", labels)
+        self.assertNotIn("Hide cat", labels)
+        item = next(i for i in self.items(ctl) if i.label == "Hide cat for 1 hour")
+        item.action()
+        self.assertEqual(ctl.calls[-1], ("hide_for", None))       # the app turns this into a 1-hour hide
+        self.assertIn("Show cat", [i.label for i in self.items(ctl, hidden=True)])
+
+    def test_hide_label_with_old_controller(self):
+        inner = FakeController()
+
+        class Old:                                                # a controller without has_tray()
+            def __getattr__(self, name):
+                if name == "has_tray":
+                    raise AttributeError(name)
+                return getattr(inner, name)
+        ctl = Old()
+        self.assertFalse(hasattr(ctl, "has_tray"))
+        self.assertIn("Hide cat", [i.label for i in P.app_menu_items(ctl)])
+
     def test_actions_call_controller(self):
         ctl = FakeController()
         items = self.items(ctl)

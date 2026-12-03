@@ -29,6 +29,7 @@ class FakeController:
         self.startup = False
         self.hidden = False
         self.save_ok = True
+        self.tray = True
 
     def _log(self, *a):
         self.calls.append(a)
@@ -81,6 +82,9 @@ class FakeController:
 
     def is_paused(self):
         return bool(self.cfg["paused"])
+
+    def has_tray(self):
+        return self.tray
 
     def last_save_ok(self):
         return self.save_ok

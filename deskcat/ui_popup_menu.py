@@ -42,12 +42,14 @@ def SEP():
 def app_menu_items(ctl, open_settings=None, *, header_icon=None):
     """The approved tray / cat right-click menu (no hotkey hint: no global hotkey by default)."""
     hidden = bool(ctl.is_hidden())
+    # without a tray icon there is no "Show cat" later, so the app makes Hide a 1-hour hide (QA F2)
+    hide_label = "Hide cat" if getattr(ctl, "has_tray", lambda: True)() else "Hide cat for 1 hour"
     open_settings = open_settings or ctl.open_settings
     return [
         MenuItem("Desk Cat", kind="header", icon=header_icon),
         SEP(),
         MenuItem("Open settings…", open_settings),
-        MenuItem("Show cat", ctl.unhide) if hidden else MenuItem("Hide cat", lambda: ctl.hide_for(None)),
+        MenuItem("Show cat", ctl.unhide) if hidden else MenuItem(hide_label, lambda: ctl.hide_for(None)),
         MenuItem("Pause reactions", lambda: ctl.set_paused(not ctl.is_paused()), checked=bool(ctl.is_paused())),
         MenuItem("Move to bottom-right", ctl.reset_position),
         SEP(),

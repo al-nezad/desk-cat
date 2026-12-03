@@ -2,7 +2,7 @@
 
 Phase 3 interfaces: input backends produce InputEvent; UI and tray talk to the app only through
 AppController; renderers consume FrameState."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional, Protocol, Tuple, TypedDict
 
 
@@ -25,7 +25,7 @@ class FrameState(TypedDict):
 class InputEvent:
     kind: str                                   # "key_down" | "activity" | "button_down" | "move" | "password"
     t: float
-    label: Optional[str] = None                 # "A".."Z", "0".."9" only; never anything else
+    label: Optional[str] = field(default=None, repr=False)   # "A".."Z", "0".."9" only; never printed/logged
     pos: Optional[Tuple[int, int]] = None
     button: int = 0
     on: bool = False                            # for "password": focused field is a password box
@@ -33,8 +33,13 @@ class InputEvent:
 
 
 class InputSource(Protocol):
+    labels_enabled: bool                                       # "Show key letters"; False: no labels at all
+    active_backend: str                                        # read-only: "raw" | "poll"
+    failure: Optional[str]                                     # read-only: why raw input fell back, else None
+
     def start(self, wake: Callable[[], None]) -> bool: ...     # False: unavailable, use the fallback
     def drain(self, now: float, cursor: Tuple[int, int]) -> list: ...   # -> list[InputEvent]
+    def resync(self, now: float, cursor: Tuple[int, int]) -> None: ...  # resume/unhide: forget held keys
     def stop(self) -> None: ...
 
 

@@ -75,7 +75,8 @@ checkpoint (build/release section), so it differs from the checkpoint copy; the 
   - "Start with Windows" works without code changes: in the frozen build `pythonw.exe` is not next to
     the exe, so the shortcut targets the exe itself. Its argument and "Start in" point into the
     temporary `_MEI…` folder; the app ignores `argv`, and Explorer still launches a shortcut whose
-    start folder is missing (tested). If the exe is moved, re-tick the option.
+    start folder is missing (tested with a plain shortcut; not yet tested end-to-end with the
+    exe's own shortcut). If the exe is moved, re-tick the option.
   - The performance numbers below were measured on the source run under Store Python, not the exe.
 - Local build (optional): `pip install pillow==13.0.0 pyinstaller==6.22.3`, then
   `pyinstaller --onefile --windowed --name DeskCat --exclude-module numpy desk_cat.pyw`. Close any

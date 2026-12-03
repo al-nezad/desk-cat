@@ -61,6 +61,7 @@ class DeskCat:
         self.static_frames = 0
         self.last_topmost = 0.0
         self.cache = OrderedDict()
+        self.save_failed = False                      # last settings save failed (UI may show it)
 
         self.critter = Critter(self)
         self.build_menu()
@@ -102,17 +103,23 @@ class DeskCat:
         L, T, R, B = work_area()
         self.x, self.y = R - w - 20, B - h
         self.save()
+
     def toggle_startup(self):
         self.v_startup.set(startup.set_enabled(self.v_startup.get()))
 
     def save(self):
+        """Persist settings + position. Never raises (config.save_cfg returns False on failure)."""
         self.cfg.update(x=int(self.x), y=int(self.y))
-        save_cfg(self.cfg)
+        ok = save_cfg(self.cfg)
+        self.save_failed = not ok
+        return ok
 
     def quit(self):
-        self.save()
-        self.set_active(False)
-        self.root.destroy()
+        try:
+            self.save()
+        finally:
+            self.set_active(False)
+            self.root.destroy()
 
     # ---------------------------------------------------------- mouse on the cat
     def on_press(self, e):
@@ -131,13 +138,16 @@ class DeskCat:
             user32.SetWindowPos(self.hwnd, HWND_TOPMOST, int(self.x), int(self.y), 0, 0, 0x0001 | 0x0010)
 
     def on_release(self, e):
-        if self.drag and not self.drag[4]:                     # plain click = a little pet
-            self.happy_until = time.perf_counter() + 1.2
-            self.spawn_heart(time.perf_counter())
-        elif self.drag:
-            self.clamp_to_screen()
-            self.save()
-        self.drag = None
+        try:
+            if self.drag and not self.drag[4]:                     # plain click = a little pet
+                self.happy_until = time.perf_counter() + 1.2
+                self.spawn_heart(time.perf_counter())
+            elif self.drag:
+                self.clamp_to_screen()
+                self.save()
+        finally:
+            self.drag = None                                       # never leave a drag stuck (renderer awake)
+
     def spawn_heart(self, now):
         return behaviour.spawn_heart(self, now)
 

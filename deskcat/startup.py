@@ -16,9 +16,37 @@ import subprocess
 import sys
 import threading
 
+from . import win32
 from .paths import ENTRY
 
-STARTUP_LNK = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Startup\Desk Cat.lnk")
+_STARTUP_REL = r"Microsoft\Windows\Start Menu\Programs\Startup"
+LNK_NAME = "Desk Cat.lnk"
+
+
+def startup_dir(environ=None, known_folder=None):
+    """The user's Startup folder, always absolute ("" only if nothing at all can be resolved).
+
+    1. If APPDATA is set, absolute and differs from the shell's real Roaming folder, the process has redirected
+       it (the test harness does this; config.CFG follows APPDATA too): use the Startup folder under APPDATA.
+    2. Otherwise SHGetKnownFolderPath(FOLDERID_Startup): honours a redirected Startup folder.
+    3. Fallbacks: under APPDATA if absolute, then under ~ (AppData Roaming). Never a CWD-relative path."""
+    env = os.environ if environ is None else environ
+    known = win32.known_folder if known_folder is None else known_folder
+    appdata = env.get("APPDATA", "")
+    roaming = known(win32.FOLDERID_RoamingAppData)
+    norm = lambda p: os.path.normcase(os.path.normpath(p))                       # noqa: E731
+    if os.path.isabs(appdata) and not (roaming and norm(appdata) == norm(roaming)):
+        return os.path.join(appdata, _STARTUP_REL)
+    for cand in (known(win32.FOLDERID_Startup),
+                 os.path.join(appdata, _STARTUP_REL) if os.path.isabs(appdata) else None,
+                 os.path.expanduser(os.path.join("~", "AppData", "Roaming", _STARTUP_REL))):
+        if cand and os.path.isabs(cand):
+            return cand
+    return ""
+
+
+_dir = startup_dir()
+STARTUP_LNK = os.path.join(_dir, LNK_NAME) if _dir else ""      # "" = unknown: is_enabled() False, apply() refuses
 CREATE_NO_WINDOW = 0x08000000
 TIMEOUT = 30                                        # seconds; PowerShell cold start is ~0.3-2 s
 
@@ -74,6 +102,8 @@ def _run_ps(script, lnk, extra=None, timeout=TIMEOUT):
 def apply(on, entry=None, lnk=None, frozen=None, executable=None, timeout=TIMEOUT):
     """Create or remove the shortcut (blocking; use set_enabled_async from the UI). Returns (ok, error)."""
     lnk = lnk or STARTUP_LNK
+    if not os.path.isabs(lnk):
+        return False, "Startup folder could not be resolved"
     with _lock:
         if on:
             tgt, arg, wd = shortcut_spec(entry, frozen, executable)

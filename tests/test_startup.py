@@ -114,6 +114,41 @@ class TestStartup(unittest.TestCase):
         self.assertFalse(startup.set_enabled(False))
         self.assertFalse(startup.is_enabled())
 
+    def test_startup_dir_resolution(self):
+        roaming = os.path.join("C:" + os.sep, "Users", "u", "AppData", "Roaming")
+        redirected = os.path.join("D:" + os.sep, "Redirected", "Startup")
+        folders = {bytes(startup.win32.FOLDERID_RoamingAppData): roaming,
+                   bytes(startup.win32.FOLDERID_Startup): redirected}
+
+        def known(f):
+            return folders.get(bytes(f))
+
+        def nothing(f):
+            return None
+
+        rel = os.path.join("Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+        iso = os.path.join("E:" + os.sep, "tmp", "iso")
+        # real APPDATA: the shell's Startup folder wins (honours a redirected Startup folder)
+        self.assertEqual(startup.startup_dir({"APPDATA": roaming}, known), redirected)
+        # APPDATA redirected for this process (test harness): follow it, as config.CFG does
+        self.assertEqual(startup.startup_dir({"APPDATA": iso}, known), os.path.join(iso, rel))
+        # APPDATA unset or relative (QA F5): never a relative path
+        self.assertEqual(startup.startup_dir({}, known), redirected)
+        self.assertEqual(startup.startup_dir({"APPDATA": "relative"}, known), redirected)
+        self.assertEqual(startup.startup_dir({"APPDATA": iso}, nothing), os.path.join(iso, rel))
+        fallback = startup.startup_dir({}, nothing)                              # ~\AppData\Roaming\...
+        self.assertTrue(fallback == "" or os.path.isabs(fallback), fallback)
+        self.assertTrue(os.path.isabs(self.saved_default))                       # the module-level STARTUP_LNK
+        self.assertEqual(os.path.basename(self.saved_default), "Desk Cat.lnk")
+
+    def test_relative_or_unknown_lnk_is_refused(self):
+        for bad in ("", "Desk Cat.lnk"):
+            startup.STARTUP_LNK = bad
+            ok, err = startup.apply(True, self.entry, frozen=False)
+            self.assertFalse(ok)
+            self.assertIn("could not be resolved", err)
+        self.assertFalse(os.path.exists("Desk Cat.lnk"))
+
     def test_missing_powershell_fails_cleanly(self):
         real = startup.powershell_exe
         startup.powershell_exe = lambda: os.path.join(TMP, "nope", "powershell.exe")

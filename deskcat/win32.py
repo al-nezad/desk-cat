@@ -22,6 +22,7 @@ import ctypes.wintypes as wt
 import sys
 import threading
 import time
+import uuid
 import winreg
 
 # ------------------------------------------------------------------ DPI (unchanged behaviour: PMv1 at import)
@@ -47,6 +48,11 @@ try:
     dwmapi = ctypes.WinDLL("dwmapi")
 except OSError:
     dwmapi = None
+try:
+    wtsapi32 = ctypes.WinDLL("wtsapi32", use_last_error=True)
+except OSError:
+    wtsapi32 = None
+ole32 = ctypes.WinDLL("ole32")
 
 VP = ctypes.c_void_p
 LRESULT = ctypes.c_ssize_t
@@ -175,6 +181,14 @@ _decl(_user32x, "AllowSetForegroundWindow", wt.BOOL, wt.DWORD)
 _decl(_user32x, "CreateIconIndirect", wt.HICON, ctypes.POINTER(ICONINFO))
 _decl(_user32x, "DestroyIcon", wt.BOOL, wt.HICON)
 _decl(shell32, "Shell_NotifyIconW", wt.BOOL, wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW))
+_decl(shell32, "SHGetKnownFolderPath", ctypes.c_long, ctypes.POINTER(GUID), wt.DWORD, VP, ctypes.POINTER(VP))
+_decl(ole32, "CoTaskMemFree", None, VP)
+# session lock / display power notifications for the host window
+_decl(_user32x, "RegisterPowerSettingNotification", VP, VP, ctypes.POINTER(GUID), wt.DWORD)
+_decl(_user32x, "UnregisterPowerSettingNotification", wt.BOOL, VP)
+if wtsapi32 is not None:
+    _decl(wtsapi32, "WTSRegisterSessionNotification", wt.BOOL, wt.HWND, wt.DWORD)
+    _decl(wtsapi32, "WTSUnRegisterSessionNotification", wt.BOOL, wt.HWND)
 # settings window / popup helpers (UI)
 _decl(_user32x, "ShowWindow", wt.BOOL, VP, ctypes.c_int)
 _decl(_user32x, "IsWindowVisible", wt.BOOL, VP)
@@ -219,6 +233,36 @@ WM_APP_SET_TIP = WM_APP + 4
 HOST_CLASS = "DeskCat.Host"            # display watcher without a tray icon
 TRAY_CLASS = "DeskCat.TrayHost"
 RETRY_TIMER = 1                        # NIM_ADD retry while the shell is not ready (autostart)
+SESSION_RETRY_TIMER = 2                # WTSRegisterSessionNotification retry (session service not ready at logon)
+WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK, NOTIFY_FOR_THIS_SESSION = 0x02B1, 0x7, 0x8, 0
+WM_POWERBROADCAST, PBT_POWERSETTINGCHANGE, DEVICE_NOTIFY_WINDOW_HANDLE = 0x0218, 0x8013, 0
+
+
+def guid(text):
+    """GUID structure from its string form, e.g. guid("{6FE69556-704A-47A0-8F24-C28D936FDA47}")."""
+    return GUID.from_buffer_copy(uuid.UUID(text).bytes_le)
+
+
+GUID_CONSOLE_DISPLAY_STATE = guid("{6FE69556-704A-47A0-8F24-C28D936FDA47}")   # data: 0 off, 1 on, 2 dimmed
+FOLDERID_Startup = guid("{B97D20BB-F46A-4C97-BA10-5E3608430854}")
+FOLDERID_RoamingAppData = guid("{3EB685DB-65F9-4CF6-A03A-E3EF65729F3D}")
+
+
+class POWERBROADCAST_SETTING(ctypes.Structure):
+    _fields_ = [("PowerSetting", GUID), ("DataLength", wt.DWORD), ("Data", ctypes.c_ubyte * 4)]
+
+
+def known_folder(folder_id):
+    """Path of a shell known folder (SHGetKnownFolderPath), or None if it cannot be resolved."""
+    p = VP()
+    try:
+        hr = shell32.SHGetKnownFolderPath(ctypes.byref(folder_id), 0, None, ctypes.byref(p))
+        return ctypes.wstring_at(p.value) if hr == 0 and p.value else None
+    except OSError:
+        return None
+    finally:
+        if p.value:
+            ole32.CoTaskMemFree(p)
 
 
 # ------------------------------------------------------------------ small helpers (moved from desk_cat.pyw)
@@ -539,8 +583,16 @@ def clamp_to_visible(rect, monitors=None):
 HostEvent = collections.namedtuple("HostEvent", "kind x y")
 # kinds: "select" (tray left click / keyboard), "menu" (tray right click / menu key; x, y = anchor),
 # "activate" (a second instance was launched), "display" (resolution/monitors changed; x, y = primary size),
-# "workarea" (taskbar moved/resized), "theme" (light/dark changed), "endsession", "tray" (x = 1 shown, 0 gone)
-_COALESCE = {"display", "workarea", "theme", "tray"}
+# "workarea" (taskbar moved/resized), "theme" (light/dark changed), "endsession", "tray" (x = 1 shown, 0 gone),
+# "lock" / "unlock" (this session's workstation locked / unlocked),
+# "display_off" / "display_on" (console display turned off / on; dimmed counts as on; the current state is sent
+# once right after the host starts).
+# State-like kinds are coalesced by GROUP: at most one pending event per group, the latest one. So a burst can
+# never fill the 64-entry queue and evict select/menu/activate/endsession, and a lock followed by an unlock
+# before the Tk thread pumps leaves just "unlock" (the current state).
+_COALESCE_GROUP = {"display": "display", "workarea": "workarea", "theme": "theme", "tray": "tray",
+                   "lock": "session", "unlock": "session", "display_off": "power", "display_on": "power"}
+_COALESCE = set(_COALESCE_GROUP)
 
 _HOSTS = {}                                            # hwnd -> host, read by the class WNDPROC
 _class_lock = threading.Lock()
@@ -680,9 +732,10 @@ class HostWindow:
         """Host thread. Coalescing kinds keep at most ONE pending event, with the latest payload, at the
         position of the latest occurrence (an older one is dropped even if other events came in between)."""
         ev = HostEvent(kind, x, y)
+        group = _COALESCE_GROUP.get(kind)
         with self._qlock:
-            if kind in _COALESCE:
-                for old in [e for e in self._q if e.kind == kind]:
+            if group is not None:
+                for old in [e for e in self._q if _COALESCE_GROUP.get(e.kind) == group]:
                     self._q.remove(old)
             self._q.append(ev)
         if not self._pending and not self._stopping:
@@ -709,6 +762,21 @@ class HostWindow:
             if wparam:
                 self._emit("endsession")
             return 0
+        if msg == WM_WTSSESSION_CHANGE:
+            if wparam == WTS_SESSION_LOCK:
+                self._emit("lock")
+            elif wparam == WTS_SESSION_UNLOCK:
+                self._emit("unlock")
+            return 0
+        if msg == WM_POWERBROADCAST:
+            if wparam == PBT_POWERSETTINGCHANGE and lparam:
+                pbs = POWERBROADCAST_SETTING.from_address(lparam)
+                if bytes(pbs.PowerSetting) == bytes(GUID_CONSOLE_DISPLAY_STATE) and pbs.DataLength >= 1:
+                    self._emit("display_off" if pbs.Data[0] == 0 else "display_on")
+            return 1                                   # TRUE: power messages expect it
+        if msg == WM_TIMER and wparam == SESSION_RETRY_TIMER:
+            self._register_session()
+            return 0
         if msg == WM_CLOSE:
             try:
                 self._on_destroy()
@@ -721,10 +789,42 @@ class HostWindow:
         return None
 
     def _on_create(self):
-        pass
+        """Host thread, right after the window exists. Subclasses must call super()._on_create()."""
+        self._session_registered = False
+        self._session_tries = 0
+        self._register_session()
+        self._power_handle = _user32x.RegisterPowerSettingNotification(
+            self.hwnd, ctypes.byref(GUID_CONSOLE_DISPLAY_STATE), DEVICE_NOTIFY_WINDOW_HANDLE) or None
+
+    def _register_session(self):
+        """WTSRegisterSessionNotification can fail early at logon (session service not ready): retry every 5 s,
+        up to 12 times. Without it the app simply never gets lock/unlock events."""
+        if self._session_registered or wtsapi32 is None:
+            _user32x.KillTimer(self.hwnd, SESSION_RETRY_TIMER)
+            return
+        self._session_tries += 1
+        if wtsapi32.WTSRegisterSessionNotification(self.hwnd, NOTIFY_FOR_THIS_SESSION):
+            self._session_registered = True
+            _user32x.KillTimer(self.hwnd, SESSION_RETRY_TIMER)
+        elif self._session_tries == 1:
+            _user32x.SetTimer(self.hwnd, SESSION_RETRY_TIMER, 5000, None)
+        elif self._session_tries >= 12:
+            _user32x.KillTimer(self.hwnd, SESSION_RETRY_TIMER)
 
     def _on_destroy(self):
-        pass
+        """Host thread, on WM_CLOSE before DestroyWindow. Subclasses must call super()._on_destroy()."""
+        _user32x.KillTimer(self.hwnd, SESSION_RETRY_TIMER)
+        if getattr(self, "_session_registered", False):
+            wtsapi32.WTSUnRegisterSessionNotification(self.hwnd)
+            self._session_registered = False
+        h, self._power_handle = getattr(self, "_power_handle", None), None
+        if h:
+            _user32x.UnregisterPowerSettingNotification(h)
+
+    @property
+    def notifications(self):
+        """(session lock/unlock registered, display power registered), for status/diagnostics."""
+        return bool(getattr(self, "_session_registered", False)), bool(getattr(self, "_power_handle", None))
 
     def _abandon(self):
         pass
@@ -807,6 +907,7 @@ class TrayHost(HostWindow):
             self._emit("tray", int(ok))
 
     def _on_create(self):
+        super()._on_create()                           # lock/unlock + display power notifications
         self._taskbar_msg = _user32x.RegisterWindowMessageW("TaskbarCreated")
         self._add()
 
@@ -849,6 +950,7 @@ class TrayHost(HostWindow):
         _user32x.KillTimer(self.hwnd, RETRY_TIMER)
         self._remove()
         self._destroy_icon()
+        super()._on_destroy()
 
     def _remove(self):
         if self.hwnd:

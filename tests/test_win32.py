@@ -39,7 +39,8 @@ def old_clamp(x, y, w, h, vx, vy, vw, vh):              # desk_cat.pyw 481-486, 
     return max(vx - w // 2, min(x, vx + vw - w // 2)), max(vy, min(y, vy + vh - h // 3))
 
 
-SYSTEM_KINDS = {"display", "workarea", "theme", "endsession"}  # real broadcasts may add these at any time
+SYSTEM_KINDS = {"display", "workarea", "theme", "endsession",   # real broadcasts may add these at any time
+                "lock", "unlock", "display_off", "display_on"}  # (display_on is also sent once at start)
 
 
 def own(events):
@@ -299,6 +300,17 @@ class TestHostWindow(unittest.TestCase):
         host._emit("display", 3, 3)
         self.assertEqual(len(rec.wake_threads), 2)                                # pumped: next event wakes again
 
+    def test_session_and_power_pairs_keep_latest(self):
+        host = win32.HostWindow(lambda e: None, lambda: None)
+        for kind in ("lock", "select", "unlock", "display_off", "display_on", "lock", "display_off"):
+            host._emit(kind, 1 if kind == "select" else 0)
+        self.assertEqual([e.kind for e in queued(host)], ["select", "lock", "display_off"])
+        host.pump()
+        host._emit("unlock")
+        host._emit("menu", 3, 4)
+        host._emit("display_on")
+        self.assertEqual([e.kind for e in queued(host)], ["unlock", "menu", "display_on"])
+
     def test_display_burst_never_evicts_user_events(self):
         # the queue holds 64 entries: a monitor-change storm must not push out select/menu/activate/endsession
         host = win32.HostWindow(lambda e: None, lambda: None)
@@ -351,6 +363,51 @@ class TestHostWindow(unittest.TestCase):
         self.assertFalse(host.running)
         self.assertNotIn(host.hwnd, win32._HOSTS)
 
+    def test_lock_unlock_and_display_power_messages(self):
+        send = ctypes.WinDLL("user32").SendMessageW
+        send.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+        send.restype = ctypes.c_ssize_t
+        rec = Recorder()
+        host = win32.DisplayWatcher(rec.on_event, rec.wake)
+        self.assertTrue(host.start())
+        try:
+            self.assertEqual(host.notifications, (True, True))                     # WTS + power registered
+            wait_for(lambda: any(e.kind.startswith("display_") for e in queued(host)), 0.5)  # real initial state
+            host.pump()
+            rec.events.clear()
+
+            def power(state, setting=win32.GUID_CONSOLE_DISPLAY_STATE):
+                pbs = win32.POWERBROADCAST_SETTING(PowerSetting=setting, DataLength=4)
+                pbs.Data[0] = state
+                return send(host.hwnd, win32.WM_POWERBROADCAST, win32.PBT_POWERSETTINGCHANGE, ctypes.addressof(pbs))
+
+            def drain():
+                host.pump()
+                out = [e.kind for e in rec.events]
+                rec.events.clear()
+                return out
+
+            send(host.hwnd, win32.WM_WTSSESSION_CHANGE, win32.WTS_SESSION_LOCK, 1)
+            self.assertEqual(drain(), ["lock"])
+            send(host.hwnd, win32.WM_WTSSESSION_CHANGE, win32.WTS_SESSION_UNLOCK, 1)
+            self.assertEqual(drain(), ["unlock"])
+            send(host.hwnd, win32.WM_WTSSESSION_CHANGE, 0x5, 1)                   # WTS_SESSION_LOGON: ignored
+            self.assertEqual(drain(), [])
+            self.assertEqual(power(0), 1)                                         # TRUE returned
+            self.assertEqual(drain(), ["display_off"])
+            power(1)
+            self.assertEqual(drain(), ["display_on"])
+            power(2)                                                              # dimmed counts as on
+            self.assertEqual(drain(), ["display_on"])
+            power(0, setting=win32.guid("{02731015-4510-4526-99E6-E5A17EBD1AEA}"))  # another setting: ignored
+            self.assertEqual(drain(), [])
+            send(host.hwnd, win32.WM_WTSSESSION_CHANGE, win32.WTS_SESSION_LOCK, 1)  # lock then unlock, one pump
+            send(host.hwnd, win32.WM_WTSSESSION_CHANGE, win32.WTS_SESSION_UNLOCK, 1)
+            self.assertEqual(drain(), ["unlock"])
+        finally:
+            host.stop()
+        self.assertEqual(host.notifications, (False, False))                     # unregistered on destroy
+
     def test_wake_error_is_retried(self):
         calls = []
 
@@ -382,7 +439,7 @@ class TestHostWindow(unittest.TestCase):
         self.assertTrue(host.start())
         try:
             self.assertTrue(win32.signal_running_instance(("DeskCat.NoSuchClass", "DeskCat.TestSignal")))
-            self.assertTrue(rec.woken.wait(2))
+            self.assertTrue(wait_for(lambda: any(e.kind == "activate" for e in queued(host))))  # not just any wake
             host.pump()
             self.assertEqual([e.kind for e in own(rec.events)], ["activate"])
         finally:
@@ -456,6 +513,14 @@ class TestTrayHost(unittest.TestCase):
         self.assertEqual(self.shell.ops()[-1], win32.NIM_DELETE)
         self.assertFalse(tray.visible)
         self.assertFalse(tray.running)
+
+    def test_tray_also_registers_session_and_power(self):
+        tray, rec = self.start_tray()
+        try:
+            self.assertEqual(tray.notifications, (True, True))
+        finally:
+            tray.stop()
+        self.assertEqual(tray.notifications, (False, False))
 
     def test_taskbar_created_readds(self):
         tray, rec = self.start_tray()

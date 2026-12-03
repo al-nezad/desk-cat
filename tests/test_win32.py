@@ -107,7 +107,7 @@ class TestDeclarations(unittest.TestCase):
                                  "DispatchMessageW PostMessageW PostQuitMessage RegisterWindowMessageW SetTimer "
                                  "KillTimer FindWindowW GetWindowThreadProcessId AllowSetForegroundWindow "
                                  "CreateIconIndirect DestroyIcon ShowWindow SetForegroundWindow "
-                                 "GetForegroundWindow GetDpiForWindow GetDpiForSystem",
+                                 "GetForegroundWindow GetDpiForWindow GetDpiForSystem IsWindowVisible",
                  win32.user32: "GetDC GetParent GetWindowLongPtrW SetWindowLongPtrW GetClassNameW SetWindowPos "
                                "UpdateLayeredWindow GetGUIThreadInfo ReleaseDC",
                  win32.gdi32: "CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC",
@@ -577,6 +577,29 @@ class TestUiHelpers(unittest.TestCase):
             win32._user32x = real
         self.assertEqual(stub.calls, [("ShowWindow", 1234, 6), ("SetForegroundWindow", 5678)])
 
+    def test_show_window_round_trip(self):
+        # the host window is 0x0 px at (0, 0): showing it draws nothing, and SW_SHOWNOACTIVATE takes no focus
+        h = self.host.hwnd
+        fg = win32.foreground_window()
+        self.assertFalse(win32._user32x.IsWindowVisible(h))
+        self.assertTrue(win32.show_window(h, False))                             # already hidden: still True
+        self.assertTrue(win32.show_window(h, True))
+        self.assertTrue(win32._user32x.IsWindowVisible(h))
+        self.assertEqual(win32.foreground_window(), fg)                         # not activated
+        self.assertTrue(win32.show_window(h, False))
+        self.assertFalse(win32._user32x.IsWindowVisible(h))
+        self.assertFalse(win32.show_window(None, True))                         # no window: False, no raise
+
+    def test_show_window_commands(self):
+        real = win32._user32x
+        stub = win32._user32x = StubUser32(real)
+        try:
+            win32.show_window(1234, True)
+            win32.show_window(1234, False)
+        finally:
+            win32._user32x = real
+        self.assertEqual(stub.calls, [("ShowWindow", 1234, 4), ("ShowWindow", 1234, 0)])
+
     def test_foreground_window_read_only(self):
         h = win32.foreground_window()
         self.assertTrue(h is None or isinstance(h, int))
@@ -605,7 +628,7 @@ class TestUiHelpers(unittest.TestCase):
     def test_shim_names_exist(self):
         for n in ("hwnd_of", "set_ex_style", "round_corners", "minimize", "foreground", "foreground_window",
                   "monitor_at", "dpi_of", "LayeredWindow", "GWL_EXSTYLE", "WS_EX_LAYERED", "WS_EX_TOOLWINDOW",
-                  "WS_EX_TOPMOST", "WS_EX_APPWINDOW", "SW_MINIMIZE", "DWMWA_WINDOW_CORNER_PREFERENCE",
+                  "WS_EX_TOPMOST", "WS_EX_APPWINDOW", "SW_MINIMIZE", "show_window", "SW_HIDE", "SW_SHOWNOACTIVATE", "DWMWA_WINDOW_CORNER_PREFERENCE",
                   "DWMWCP_ROUND", "MONITORINFO", "BLENDFUNCTION", "BITMAPINFOHEADER", "user32", "gdi32",
                   "dwmapi", "shcore"):
             self.assertTrue(hasattr(win32, n), n)

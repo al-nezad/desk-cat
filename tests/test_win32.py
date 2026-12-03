@@ -92,7 +92,8 @@ class TestDeclarations(unittest.TestCase):
                                  "CreateWindowExW DestroyWindow DefWindowProcW GetMessageW TranslateMessage "
                                  "DispatchMessageW PostMessageW PostQuitMessage RegisterWindowMessageW SetTimer "
                                  "KillTimer FindWindowW GetWindowThreadProcessId AllowSetForegroundWindow "
-                                 "CreateIconIndirect DestroyIcon",
+                                 "CreateIconIndirect DestroyIcon ShowWindow SetForegroundWindow "
+                                 "GetForegroundWindow GetDpiForWindow GetDpiForSystem",
                  win32.user32: "GetDC GetParent GetWindowLongPtrW SetWindowLongPtrW GetClassNameW SetWindowPos "
                                "UpdateLayeredWindow GetGUIThreadInfo ReleaseDC",
                  win32.gdi32: "CreateCompatibleDC CreateDIBSection SelectObject DeleteObject DeleteDC",
@@ -451,6 +452,106 @@ class TestTrayHost(unittest.TestCase):
         finally:
             del tray._emit
             tray.stop()
+
+
+class StubUser32:
+    """Records calls that would change the desktop (minimize, foreground) instead of making them."""
+
+    def __init__(self, real):
+        self.real, self.calls = real, []
+
+    def ShowWindow(self, hwnd, cmd):
+        self.calls.append(("ShowWindow", hwnd, cmd))
+        return True
+
+    def SetForegroundWindow(self, hwnd):
+        self.calls.append(("SetForegroundWindow", hwnd))
+        return True
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+
+class TestUiHelpers(unittest.TestCase):
+    """deskcat.win32 helpers used by the UI (names/semantics of staging/ui/_win32_shim.py)."""
+
+    def setUp(self):
+        self.host = win32.HostWindow(lambda e: None, lambda: None, class_name="DeskCat.TestUi")  # hidden window
+        self.assertTrue(self.host.start())
+        self.addCleanup(self.host.stop)
+
+    def test_hwnd_of_tk_root(self):
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.update_idletasks()
+            h = win32.hwnd_of(root)
+            self.assertTrue(h)
+            self.assertEqual(h, win32.user32.GetParent(root.winfo_id()) or root.winfo_id())
+            self.assertNotEqual(h, root.winfo_id())                             # the wrapper, not the child
+        finally:
+            root.destroy()
+
+    def test_set_ex_style(self):
+        h = self.host.hwnd
+        before = win32.user32.GetWindowLongPtrW(h, win32.GWL_EXSTYLE)
+        self.assertTrue(before & win32.WS_EX_TOOLWINDOW)
+        self.assertIsNone(win32.set_ex_style(h, add=win32.WS_EX_LAYERED, remove=win32.WS_EX_TOOLWINDOW))
+        after = win32.user32.GetWindowLongPtrW(h, win32.GWL_EXSTYLE)
+        self.assertEqual(after & (win32.WS_EX_LAYERED | win32.WS_EX_TOOLWINDOW), win32.WS_EX_LAYERED)
+        win32.set_ex_style(h, win32.WS_EX_TOOLWINDOW, win32.WS_EX_LAYERED)       # positional form
+        self.assertEqual(win32.user32.GetWindowLongPtrW(h, win32.GWL_EXSTYLE), before)
+
+    def test_round_corners(self):
+        ok = win32.round_corners(self.host.hwnd)
+        self.assertIsInstance(ok, bool)
+        if sys.getwindowsversion().build >= 22000:                              # Windows 11
+            self.assertTrue(ok)
+        self.assertFalse(win32.round_corners(None))                             # no window: failure, no raise
+
+    def test_minimize_and_foreground_call_the_right_api(self):
+        real = win32._user32x
+        stub = win32._user32x = StubUser32(real)
+        try:
+            win32.minimize(1234)
+            win32.foreground(5678)
+        finally:
+            win32._user32x = real
+        self.assertEqual(stub.calls, [("ShowWindow", 1234, 6), ("SetForegroundWindow", 5678)])
+
+    def test_foreground_window_read_only(self):
+        h = win32.foreground_window()
+        self.assertTrue(h is None or isinstance(h, int))
+
+    def test_monitor_at_and_dpi_of(self):
+        mons = win32.monitor_rects()
+        prim = next(m for m in mons if m.primary)
+        cx, cy = (prim.rect[0] + prim.rect[2]) // 2, (prim.rect[1] + prim.rect[3]) // 2
+        work, dpi = win32.monitor_at(cx, cy)
+        self.assertEqual((work, dpi), (prim.work, prim.dpi))
+        self.assertEqual(work, win32.work_area())
+        far_work, far_dpi = win32.monitor_at(-10 ** 6, 10 ** 6)                  # nearest monitor
+        self.assertIn((far_work, far_dpi), [(m.work, m.dpi) for m in mons])
+        self.assertEqual(win32.dpi_of(self.host.hwnd), win32.monitor_at(0, 0)[1])  # hidden window sits at (0, 0)
+        self.assertEqual(win32.dpi_of(None), win32._system_dpi())               # unknown window: system DPI
+        print("\n  monitor_at(primary centre) = %s, dpi_of(host) = %d" % ((work, dpi), win32.dpi_of(self.host.hwnd)),
+              file=sys.stderr)
+
+    def test_layered_close_is_idempotent(self):
+        lw = win32.LayeredWindow(None)
+        lw._alloc(10, 10)
+        lw.close()
+        lw.close()
+        self.assertEqual((lw.mem, lw.bmp, lw.screen, lw.size), (None, None, None, None))
+
+    def test_shim_names_exist(self):
+        for n in ("hwnd_of", "set_ex_style", "round_corners", "minimize", "foreground", "foreground_window",
+                  "monitor_at", "dpi_of", "LayeredWindow", "GWL_EXSTYLE", "WS_EX_LAYERED", "WS_EX_TOOLWINDOW",
+                  "WS_EX_TOPMOST", "WS_EX_APPWINDOW", "SW_MINIMIZE", "DWMWA_WINDOW_CORNER_PREFERENCE",
+                  "DWMWCP_ROUND", "MONITORINFO", "BLENDFUNCTION", "BITMAPINFOHEADER", "user32", "gdi32",
+                  "dwmapi", "shcore"):
+            self.assertTrue(hasattr(win32, n), n)
+        self.assertEqual((win32.SW_MINIMIZE, win32.DWMWA_WINDOW_CORNER_PREFERENCE, win32.DWMWCP_ROUND), (6, 33, 2))
 
 
 class TestSingleInstance(unittest.TestCase):

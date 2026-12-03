@@ -43,6 +43,10 @@ try:
     shcore = ctypes.WinDLL("shcore")
 except OSError:                         # Windows 7/8.0
     shcore = None
+try:
+    dwmapi = ctypes.WinDLL("dwmapi")
+except OSError:
+    dwmapi = None
 
 VP = ctypes.c_void_p
 LRESULT = ctypes.c_ssize_t
@@ -171,10 +175,20 @@ _decl(_user32x, "AllowSetForegroundWindow", wt.BOOL, wt.DWORD)
 _decl(_user32x, "CreateIconIndirect", wt.HICON, ctypes.POINTER(ICONINFO))
 _decl(_user32x, "DestroyIcon", wt.BOOL, wt.HICON)
 _decl(shell32, "Shell_NotifyIconW", wt.BOOL, wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW))
-try:                                                   # Windows 10 1607+
-    _decl(_user32x, "GetSystemMetricsForDpi", ctypes.c_int, ctypes.c_int, wt.UINT)
-except AttributeError:
-    pass
+# settings window / popup helpers (UI)
+_decl(_user32x, "ShowWindow", wt.BOOL, VP, ctypes.c_int)
+_decl(_user32x, "SetForegroundWindow", wt.BOOL, VP)
+_decl(_user32x, "GetForegroundWindow", VP)
+if dwmapi is not None:
+    _decl(dwmapi, "DwmSetWindowAttribute", ctypes.c_long, VP, wt.DWORD, VP, wt.DWORD)
+for _name, _res, _args in (("GetSystemMetricsForDpi", ctypes.c_int, (ctypes.c_int, wt.UINT)),   # Windows 10 1607+
+                           ("GetDpiForWindow", wt.UINT, (VP,)),
+                           ("GetDpiForSystem", wt.UINT, ())):
+    try:
+        _decl(_user32x, _name, _res, *_args)
+    except AttributeError:
+        pass
+del _name, _res, _args
 
 # ------------------------------------------------------------------ constants
 GWL_EXSTYLE, GWL_STYLE = -20, -16
@@ -188,6 +202,8 @@ ULW_ALPHA = 2
 ERROR_ALREADY_EXISTS, ERROR_CLASS_ALREADY_EXISTS = 183, 1410
 MONITOR_DEFAULTTOPRIMARY, MONITOR_DEFAULTTONEAREST = 1, 2
 SM_CXSMICON = 49
+SW_MINIMIZE = 6
+DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND = 33, 2
 SPI_GETWORKAREA, SPI_SETWORKAREA = 0x30, 0x2F
 WM_DESTROY, WM_CLOSE, WM_SETTINGCHANGE, WM_ENDSESSION = 0x0002, 0x0010, 0x001A, 0x0016
 WM_DISPLAYCHANGE, WM_CONTEXTMENU, WM_TIMER, WM_APP = 0x007E, 0x007B, 0x0113, 0x8000
@@ -400,11 +416,12 @@ def _monitor_info(hmon):
     mi = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
     if not _user32x.GetMonitorInfoW(hmon, ctypes.byref(mi)):
         return None
-    dpi = 96
+    dpi = 0
     if shcore is not None:
         x, y = wt.UINT(), wt.UINT()
-        if shcore.GetDpiForMonitor(hmon, 0, ctypes.byref(x), ctypes.byref(y)) == 0:
+        if shcore.GetDpiForMonitor(hmon, 0, ctypes.byref(x), ctypes.byref(y)) == 0:     # MDT_EFFECTIVE_DPI
             dpi = x.value
+    dpi = dpi or _system_dpi()
     r, w = mi.rcMonitor, mi.rcWork
     return Monitor((r.left, r.top, r.right, r.bottom), (w.left, w.top, w.right, w.bottom), bool(mi.dwFlags & 1), dpi)
 
@@ -427,6 +444,61 @@ def work_area_for_point(x, y):
     """Work area (l, t, r, b) of the monitor containing (x, y), or the nearest one."""
     m = _monitor_info(_user32x.MonitorFromPoint(wt.POINT(int(x), int(y)), MONITOR_DEFAULTTONEAREST))
     return m.work if m else work_area()
+
+
+def monitor_at(x, y):
+    """(work_rect, dpi) of the monitor containing (x, y), or the nearest one. work_rect is (l, t, r, b)."""
+    m = _monitor_info(_user32x.MonitorFromPoint(wt.POINT(int(x), int(y)), MONITOR_DEFAULTTONEAREST))
+    return (m.work, m.dpi) if m else (work_area(), _system_dpi())
+
+
+def _system_dpi():
+    try:
+        return _user32x.GetDpiForSystem() or 96
+    except AttributeError:                             # before Windows 10 1607
+        return 96
+
+
+def dpi_of(hwnd):
+    """DPI of the monitor a window is on (system DPI if unknown)."""
+    try:
+        return _user32x.GetDpiForWindow(hwnd) or _system_dpi()
+    except AttributeError:
+        return _system_dpi()
+
+
+# ------------------------------------------------------------------ settings window / popup helpers (UI)
+def hwnd_of(tk_widget):
+    """Tk thread only. Real top-level HWND of a Tk toplevel (Tk's wrapper window)."""
+    return user32.GetParent(tk_widget.winfo_id()) or tk_widget.winfo_id()
+
+
+def set_ex_style(hwnd, add=0, remove=0):
+    ex = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
+    user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (ex | add) & ~remove)
+
+
+def round_corners(hwnd):
+    """Windows 11 DWM rounded corners (~8 px) + system shadow. False on Windows 10 (square) or failure."""
+    if dwmapi is None:
+        return False
+    v = ctypes.c_int(DWMWCP_ROUND)
+    try:
+        return dwmapi.DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(v), 4) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def minimize(hwnd):
+    _user32x.ShowWindow(hwnd, SW_MINIMIZE)
+
+
+def foreground(hwnd):
+    _user32x.SetForegroundWindow(hwnd)
+
+
+def foreground_window():
+    return _user32x.GetForegroundWindow()
 
 
 def _overlap(a, b):

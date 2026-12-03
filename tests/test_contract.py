@@ -63,7 +63,12 @@ class EntryContract(unittest.TestCase):
         with open(ENTRY, encoding="utf-8") as f:
             src = f.read()
         self.assertIn('if __name__ == "__main__":', src)
-        self.assertIn("DeskCat.SingleInstance", src)
+        pkg = os.path.join(helpers.REPO, "deskcat")
+        for name in sorted(os.listdir(pkg)):                 # the mutex name may live in deskcat.win32
+            if name.endswith(".py"):
+                with open(os.path.join(pkg, name), encoding="utf-8") as f:
+                    src += f.read()
+        self.assertIn("DeskCat.SingleInstance", src, "single-instance mutex name changed")
 
     def test_module_names_bench_tools_use(self):
         dc = self.dc

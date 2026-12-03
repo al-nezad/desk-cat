@@ -39,6 +39,20 @@ def old_clamp(x, y, w, h, vx, vy, vw, vh):              # desk_cat.pyw 481-486, 
     return max(vx - w // 2, min(x, vx + vw - w // 2)), max(vy, min(y, vy + vh - h // 3))
 
 
+SYSTEM_KINDS = {"display", "workarea", "theme", "endsession"}  # real broadcasts may add these at any time
+
+
+def own(events):
+    """Events this test caused: the host window is top-level, so real system broadcasts
+    (WM_DISPLAYCHANGE / WM_SETTINGCHANGE from other apps) can reach it during a test."""
+    return [e for e in events if e.kind not in SYSTEM_KINDS]
+
+
+def queued(host):
+    with host._qlock:
+        return list(host._q)
+
+
 class Recorder:
     """Collects events; checks on_event runs on the thread that calls pump()."""
 
@@ -265,7 +279,32 @@ class TestLayeredWindow(unittest.TestCase):
 
 
 class TestHostWindow(unittest.TestCase):
+    def test_coalescing_keeps_one_latest_event_per_kind(self):
+        # deterministic: no window, _emit called directly as the host thread would
+        rec = Recorder()
+        host = win32.HostWindow(rec.on_event, rec.wake)
+        host._emit("display", 1, 1)
+        host._emit("workarea")
+        host._emit("select", 5, 6)
+        host._emit("display", 2, 2)                                               # not adjacent to the first
+        host._emit("select", 7, 8)                                                # select is never coalesced
+        host._emit("theme")
+        host._emit("theme")
+        self.assertEqual([tuple(e) for e in queued(host)],
+                         [("workarea", 0, 0), ("select", 5, 6), ("display", 2, 2), ("select", 7, 8),
+                          ("theme", 0, 0)])
+        self.assertEqual(len(rec.wake_threads), 1)                                # one wake until pumped
+        self.assertEqual(host.pump(), 5)
+        self.assertEqual(queued(host), [])
+        host._emit("display", 3, 3)
+        self.assertEqual(len(rec.wake_threads), 2)                                # pumped: next event wakes again
+
     def test_events_reach_pump_thread_and_coalesce(self):
+        # SendMessage for every synthetic event: sent messages are dispatched before posted ones, so mixing the
+        # two made the order depend on timing. Payloads are sizes no real display reports.
+        send = ctypes.WinDLL("user32").SendMessageW
+        send.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+        send.restype = ctypes.c_ssize_t
         rec = Recorder()
         host = win32.HostWindow(rec.on_event, rec.wake, class_name="DeskCat.TestHost")
         self.assertTrue(host.start())
@@ -273,20 +312,22 @@ class TestHostWindow(unittest.TestCase):
             self.assertTrue(host.post(win32.WM_APP_ACTIVATE))
             self.assertTrue(rec.woken.wait(2))
             self.assertNotEqual(rec.wake_threads[0], threading.get_ident())      # wake ran on the host thread
-            host.post(win32.WM_DISPLAYCHANGE, 32, 1080 << 16 | 1920)
-            host.post(win32.WM_DISPLAYCHANGE, 32, 1440 << 16 | 2560)
-            # WM_SETTINGCHANGE cannot be posted (ERROR_MESSAGE_SYNC_ONLY); Windows sends it, so do we
-            send = ctypes.WinDLL("user32").SendMessageW
-            send.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
-            send.restype = ctypes.c_ssize_t
+            send(host.hwnd, win32.WM_DISPLAYCHANGE, 32, 567 << 16 | 1234)
             send(host.hwnd, win32.WM_SETTINGCHANGE, win32.SPI_SETWORKAREA, 0)
+            send(host.hwnd, win32.WM_DISPLAYCHANGE, 32, 678 << 16 | 2345)
             theme = ctypes.create_unicode_buffer("ImmersiveColorSet")
             send(host.hwnd, win32.WM_SETTINGCHANGE, 0, ctypes.addressof(theme))
-            self.assertTrue(wait_for(lambda: len(host._q) >= 4))
+            self.assertTrue(wait_for(lambda: any(e.kind == "activate" for e in queued(host))))
             host.pump()
-            kinds = [(e.kind, e.x, e.y) for e in rec.events]
-            self.assertEqual(kinds, [("activate", 0, 0), ("display", 2560, 1440), ("workarea", 0, 0),
-                                     ("theme", 0, 0)])
+            ev = [tuple(e) for e in rec.events]
+            self.assertEqual([tuple(e) for e in own(rec.events)], [("activate", 0, 0)])
+            self.assertNotIn(("display", 1234, 567), ev)                          # superseded payload dropped
+            displays = [e for e in ev if e[0] == "display"]
+            self.assertEqual(len(displays), 1)                                    # one pending display event
+            real = {(m.rect[2] - m.rect[0], m.rect[3] - m.rect[1]) for m in win32.monitor_rects()}
+            self.assertTrue(displays[0] == ("display", 2345, 678) or displays[0][1:] in real, displays)
+            self.assertEqual(sum(e[0] == "workarea" for e in ev), 1)
+            self.assertEqual(sum(e[0] == "theme" for e in ev), 1)
             self.assertEqual(set(rec.threads), {threading.get_ident()})
         finally:
             host.stop()
@@ -305,7 +346,7 @@ class TestHostWindow(unittest.TestCase):
         try:
             host.post(win32.WM_APP_ACTIVATE)
             host.post(win32.WM_APP_ACTIVATE)
-            self.assertTrue(wait_for(lambda: len(calls) == 2))
+            self.assertTrue(wait_for(lambda: len(calls) >= 2))   # >=: real broadcasts may add wakes
         finally:
             host.stop()
 
@@ -326,7 +367,7 @@ class TestHostWindow(unittest.TestCase):
             self.assertTrue(win32.signal_running_instance(("DeskCat.NoSuchClass", "DeskCat.TestSignal")))
             self.assertTrue(rec.woken.wait(2))
             host.pump()
-            self.assertEqual([e.kind for e in rec.events], ["activate"])
+            self.assertEqual([e.kind for e in own(rec.events)], ["activate"])
         finally:
             host.stop()
         self.assertFalse(win32.signal_running_instance(("DeskCat.NoSuchClass",)))
@@ -344,7 +385,7 @@ class TestHostWindow(unittest.TestCase):
             host.post(win32.WM_APP_ACTIVATE)
 
         def check():
-            if rec.events or time.perf_counter() - t0[0] > 2:
+            if own(rec.events) or time.perf_counter() - t0[0] > 2:
                 root.quit()
             else:
                 root.after(1, check)
@@ -355,7 +396,7 @@ class TestHostWindow(unittest.TestCase):
         lat = (time.perf_counter() - t0[0]) * 1000
         host.stop()
         root.destroy()
-        self.assertEqual([e.kind for e in rec.events], ["activate"])
+        self.assertEqual([e.kind for e in own(rec.events)], ["activate"])
         self.assertEqual(set(rec.threads), {threading.get_ident()})            # on_event ran on the Tk thread
         print("\n  cross-thread wake into mainloop: event handled within %.1f ms" % lat, file=sys.stderr)
 
@@ -389,9 +430,9 @@ class TestTrayHost(unittest.TestCase):
             tray.post(win32.WM_APP_TRAY, packed, (1 << 16) | win32.NIN_SELECT)
             tray.post(win32.WM_APP_TRAY, packed, (1 << 16) | win32.NIN_KEYSELECT)   # duplicate within 0.3 s
             tray.post(win32.WM_APP_TRAY, packed, (1 << 16) | win32.WM_CONTEXTMENU)
-            self.assertTrue(wait_for(lambda: len(tray._q) >= 3))
+            self.assertTrue(wait_for(lambda: any(e.kind == "menu" for e in queued(tray))))
             tray.pump()
-            self.assertEqual([(e.kind, e.x, e.y) for e in rec.events],
+            self.assertEqual([(e.kind, e.x, e.y) for e in own(rec.events)],
                              [("tray", 1, 0), ("select", -100, 50), ("menu", -100, 50)])
         finally:
             tray.stop()
@@ -419,7 +460,7 @@ class TestTrayHost(unittest.TestCase):
             tray.post(win32.WM_TIMER, win32.RETRY_TIMER)                          # what the 2 s timer sends
             self.assertTrue(wait_for(lambda: tray.visible))
             tray.pump()
-            self.assertEqual([e.kind for e in rec.events], ["tray"])
+            self.assertEqual([e.kind for e in own(rec.events)], ["tray"])
         finally:
             tray.stop()
 

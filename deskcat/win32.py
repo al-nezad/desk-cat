@@ -586,6 +586,7 @@ class HostWindow:
         self.hwnd = None
         self._thread = None
         self._q = collections.deque(maxlen=64)
+        self._qlock = threading.Lock()                 # host thread appends, Tk thread drains
         self._pending = False
         self._stopping = False
         self._ready = threading.Event()
@@ -612,17 +613,15 @@ class HostWindow:
     def pump(self):
         """Tk thread: run on_event for every queued event. Returns how many."""
         self._pending = False
-        n = 0
-        while True:
-            try:
-                ev = self._q.popleft()
-            except IndexError:
-                return n
-            n += 1
+        with self._qlock:
+            events = list(self._q)
+            self._q.clear()
+        for ev in events:
             try:
                 self._on_event(ev)
             except Exception as ex:                    # one bad handler must not drop later events
                 print("host event error:", type(ex).__name__, ex, file=sys.stderr)
+        return len(events)
 
     def stop(self, timeout=0.5):
         """Close the window and end the thread. Never waits longer than `timeout`."""
@@ -670,14 +669,14 @@ class HostWindow:
         self.hwnd = None
 
     def _emit(self, kind, x=0, y=0):
-        if kind in _COALESCE:
-            try:
-                if self._q[-1].kind == kind:
-                    self._q[-1] = HostEvent(kind, x, y)
-                    return
-            except IndexError:
-                pass
-        self._q.append(HostEvent(kind, x, y))
+        """Host thread. Coalescing kinds keep at most ONE pending event, with the latest payload, at the
+        position of the latest occurrence (an older one is dropped even if other events came in between)."""
+        ev = HostEvent(kind, x, y)
+        with self._qlock:
+            if kind in _COALESCE:
+                for old in [e for e in self._q if e.kind == kind]:
+                    self._q.remove(old)
+            self._q.append(ev)
         if not self._pending and not self._stopping:
             self._pending = True
             try:

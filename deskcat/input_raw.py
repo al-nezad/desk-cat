@@ -14,8 +14,11 @@ Design (Phase 2 decision 7, report 02 section 4):
   If the thread dies later, `drain()` switches itself to polling (`active_backend == "poll"`).
   `start_input_source()` wraps both rules for the app.
 - Privacy: only whitelisted labels (A-Z, 0-9), redacted at key time when letters are off or a
-  password edit has focus; the queue holds at most QUEUE_MAX events and drain drops events older
-  than MAX_AGE; the key tracker holds only scan codes of keys currently held.
+  password edit has focus; the queue holds at most QUEUE_MAX events and drain drops key events
+  older than MAX_AGE; the key tracker holds only scan codes of keys currently held.
+- Threads: the input thread owns the tracker and `_thread_pw` and only appends to the deque. The
+  Tk thread owns `pointer` (incl. the reported password state): queued password events are applied
+  in `drain()` and never dropped by age; a lost one is re-reported by the periodic check.
 """
 import collections
 import ctypes
@@ -238,7 +241,8 @@ class RawKeyboardSource:
         self._unregister = unregister if unregister is not None else _real_unregister
         self._test_reader = test_reader
         self._queue = collections.deque(maxlen=QUEUE_MAX)
-        self._tracker = KeyTracker()
+        self._tracker = KeyTracker()        # input thread only
+        self._thread_pw = None              # input thread only: last password state it queued
         self._wake = None
         self._thread = None
         self._tid = 0
@@ -288,8 +292,15 @@ class RawKeyboardSource:
         q = self._queue
         while q:
             ev = q.popleft()
-            if now - ev.t <= MAX_AGE:
+            if ev.kind == "password":
+                # The Tk thread is the only writer of pointer.password (= what the app was last told).
+                # Never dropped by age; set_password re-emits only a real change.
+                out.extend(self.pointer.set_password(ev.on, ev.t))
+            elif now - ev.t <= MAX_AGE:   # stale keys are dropped (no old letters after a stall)
                 out.append(ev)
+        # If a queued password event was lost (queue overflow, resync, stop), the periodic check
+        # here re-reports any difference within PASSWORD_INTERVAL, because pointer.password only
+        # changes on the Tk thread when an event is actually returned.
         out.extend(self.pointer.poll(now, cursor, self.pointer.read_activity()))
         return out
 
@@ -403,11 +414,12 @@ class RawKeyboardSource:
         if not self._tracker.feed(make, flags, vkey, t):
             return
         pw = input_poll.safe_password_focused(self.api)          # every key press (R2 fix)
-        for ev in self.pointer.set_password(pw, t):
-            self._queue.append(ev)
-        label = privacy.redact(privacy.label_for(vkey), self.labels_enabled, pw)
+        if pw != self._thread_pw:            # input-thread-only dedupe; the Tk side owns pointer.password
+            self._thread_pw = pw
+            self._queue.append(InputEvent("password", t, on=pw))
+        label = privacy.redact(privacy.label_for(vkey), self.labels_enabled, pw)   # local pw: never stale
         self._queue.append(InputEvent("key_down", t, label=label))
-        wake = self._wake
+        wake = self._wake                    # at most one wake() per key press; the Waker coalesces
         if wake is not None and not self._stopping:
             try:
                 wake()

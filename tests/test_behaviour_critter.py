@@ -256,7 +256,10 @@ class Misc(unittest.TestCase):
         h = Host()
         c = C.Critter(h, win=FakeWin())                       # app.py today: Critter(self)
         self.assertEqual((c.mode, c.face, c.ph, c.xoff, c.sig, c.shown), ("sit", 1, 0.0, 0, None, None))
-        self.assertIsNone(c.hwnd)                             # no root on the host: no window made
+        self.assertIsNone(c.top)                              # no root on the host: no window made
+        lw = FakeWin()
+        lw.hwnd = 0x1234
+        self.assertEqual(C.Critter(h, win=lw).hwnd, 0x1234)   # passed-in LayeredWindow: hwnd for topmost
 
 
 if __name__ == "__main__":

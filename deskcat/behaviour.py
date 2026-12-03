@@ -24,7 +24,7 @@ While paused or hidden only "password" is applied. Like v1.0.2, events are stamp
 Tuning:
   LEGACY  v1.0.2 exactly (tests/test_behaviour_traces.py replays traces recorded from v1.0.2)
   TUNING  default, user-approved 2026-12-03: at most 4 keycaps fully visible as before, but the one pushed
-          out by a 5th fades out within POP_FADE s instead of vanishing (at most 5 drawn), and smooth
+          out by a 5th fades out within 0.1 s instead of vanishing (at most 5 drawn), and smooth
           transitions (head, look, tail, petting wiggle, nap bob and z's).
 """
 import math
@@ -228,7 +228,7 @@ class _Tween:
         self.asleep = False                # sleeping at the last frame
         self.wake_t = None                 # z drift-out after waking
         self.wake_ts = 0.0
-        self.evicted = {}                  # (tap time, paw) -> (pushed-out time, age then) of the fading keycap
+        self.evicted = {}                  # (tap time, paw) -> (pushed-out time, age then, fade s) of the fading cap
         self.busy = False                  # a transition is still moving (keeps the renderer awake)
 
 
@@ -265,21 +265,24 @@ def _ramp(v, up, dt, ramp):
 def _cap_pops(host, now, pops, T):
     """Keycaps: the newest pop_cap as they are. v1.0.2 cut the rest. With pop_fade, the newest pushed-out
     keycap keeps rising but ages faster from the moment it was pushed out, so it reaches the end of its
-    fade (age 0.75, alpha 0) within pop_fade s: no jump in position, no cut while visible. Any older one
-    is dropped, so at most pop_cap + 1 are drawn."""
+    fade (age 0.75, alpha 0) without a jump in position. Any older one is dropped, so at most pop_cap + 1
+    are drawn. The fade lasts pop_fade s, or less when keys come faster: one frame less than the gap
+    between the two newest keycaps, so at a steady rhythm each fade has ended before the next push-out."""
     keep = [p[:3] for p in pops[-T.pop_cap:]]
-    if T.pop_fade is None or len(pops) <= T.pop_cap:
-        if T.pop_fade is not None:
-            _beh(host).evicted.clear()
+    if T.pop_fade is None:
+        return keep
+    tw = _beh(host)
+    if len(pops) <= T.pop_cap:
+        tw.evicted.clear()
         return keep
     age, label, paw, t0 = pops[-T.pop_cap - 1]
-    ev = _beh(host).evicted
     key = (t0, paw)                                   # taps of one poll share t0 but alternate paws
-    if key not in ev:
-        ev.clear()                                    # a newer one was pushed out: older fading caps go
-        ev[key] = (now, age)
-    te, ae = ev[key]
-    fast = ae + (now - te) * (POP_LIFE - ae) / T.pop_fade
+    if key not in tw.evicted:
+        gap = pops[-1][3] - pops[-2][3]               # typing rhythm
+        tw.evicted.clear()                            # a newer one was pushed out: older fading caps go
+        tw.evicted[key] = (now, age, min(T.pop_fade, max(FRAME, gap - FRAME)))
+    te, ae, fade = tw.evicted[key]
+    fast = ae + (now - te) * (POP_LIFE - ae) / fade
     return [(fast, label, paw)] + keep if fast < POP_LIFE else keep
 
 

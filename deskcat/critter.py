@@ -90,10 +90,11 @@ class Critter:
         self.app = app
         self.motion = motion
         self.bounds = bounds
-        self.top = self.hwnd = None
+        self.top = None
         if win is None and getattr(app, "root", None) is not None:
-            self.top, self.hwnd, win = make_window(app.root)
+            self.top, _, win = make_window(app.root)
         self.win = win
+        self.hwnd = getattr(win, "hwnd", None)        # the scheduler re-asserts topmost through critter.hwnd
         self.px, self.py = self.home()
         self.vx = self.vy = self.speed = 0.0
         self.face, self.ph, self.mode = 1, 0.0, "sit"

@@ -150,5 +150,30 @@ class PollSourceReplay(unittest.TestCase):
                 self.assertEqual(S["pops"], [], f"t={f['t']}: keycap shown while a password box has focus")
 
 
+class ReplacesApplyEventsLegacy(unittest.TestCase):
+    """behaviour.step (LEGACY) is a drop-in for input_poll.apply_events_legacy: the same PollInputSource
+    events applied to two hosts leave every behaviour field equal on every tick."""
+    FIELDS = ("taps", "next_paw", "last_input", "last_key", "last_move", "click_t", "pet_until", "happy_until",
+              "hearts", "last_heart", "password", "last_pw_check", "last_mouse")
+
+    def test_all_scenarios(self):
+        for name, sc in DATA["scenarios"].items():
+            a, b = _host(sc), _host(sc)
+            api = FixtureApi(sc["init"])
+            src = input_poll.PollInputSource(api=api)
+            src.start(None)
+            for f in sc["frames"]:
+                now, cur = f["t"], tuple(f["cur"])
+                for h in (a, b):
+                    h.cursor = cur
+                    _act(h, f)
+                api.set_frame(f)
+                evs = src.drain(now, cur)
+                B.step(a, now, evs, cur)
+                input_poll.apply_events_legacy(b, evs, now)
+                for k in self.FIELDS:
+                    self.assertEqual(getattr(a, k), getattr(b, k), f"{name} t={now}: {k}")
+
+
 if __name__ == "__main__":
     unittest.main()

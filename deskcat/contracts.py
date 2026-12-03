@@ -1,0 +1,57 @@
+"""Shared types between modules (lead-owned; change only through the lead).
+
+Phase 3 interfaces: input backends produce InputEvent; UI and tray talk to the app only through
+AppController; renderers consume FrameState."""
+from dataclasses import dataclass
+from typing import Any, Callable, Mapping, Optional, Protocol, Tuple, TypedDict
+
+
+class FrameState(TypedDict):
+    coat: str
+    desk: str
+    head: tuple
+    look: Optional[tuple]
+    eyes: str               # "open" | "blink" | "slit" | "happy" | "closed"
+    lp: float
+    rp: float
+    pops: list              # (age, label, paw)
+    zs: list                # (phase, index)
+    hearts: list            # (phase, x)
+    click: Optional[float]
+    wag: float
+
+
+@dataclass(frozen=True, slots=True)
+class InputEvent:
+    kind: str                                   # "key_down" | "activity" | "button_down" | "move" | "password"
+    t: float
+    label: Optional[str] = None                 # "A".."Z", "0".."9" only; never anything else
+    pos: Optional[Tuple[int, int]] = None
+    button: int = 0
+    on: bool = False                            # for "password": focused field is a password box
+    guessed: bool = False                       # key inferred (press+release between polls), not observed
+
+
+class InputSource(Protocol):
+    def start(self, wake: Callable[[], None]) -> bool: ...     # False: unavailable, use the fallback
+    def drain(self, now: float, cursor: Tuple[int, int]) -> list: ...   # -> list[InputEvent]
+    def stop(self) -> None: ...
+
+
+class AppController(Protocol):
+    """The only surface the settings window, popup menu and tray may call (Tk thread only,
+    except call_soon which is thread-safe)."""
+    def settings(self) -> Mapping[str, Any]: ...
+    def set_settings(self, **changes: Any) -> None: ...
+    def subscribe(self, fn: Callable[[Mapping[str, Any]], None]) -> None: ...
+    def startup_enabled(self) -> bool: ...
+    def set_startup(self, on: bool) -> bool: ...
+    def reset_position(self) -> None: ...
+    def preview(self, coat: str, desk: str, size: str = "Normal") -> Any: ...   # PIL.Image.Image
+    def hide_for(self, seconds: Optional[float]) -> None: ...                # None = until shown
+    def unhide(self) -> None: ...
+    def set_paused(self, on: bool) -> None: ...
+    def is_paused(self) -> bool: ...
+    def open_settings(self) -> None: ...
+    def call_soon(self, fn: Callable[[], None]) -> None: ...
+    def quit(self) -> None: ...

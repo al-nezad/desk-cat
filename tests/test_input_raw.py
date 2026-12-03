@@ -198,6 +198,74 @@ class LoopbackTests(unittest.TestCase):
         self.assertEqual([e.label for e in keys(lb.drain())], ["B"])
 
 
+class PasswordStateTests(unittest.TestCase):
+    """Review F1 (input thread must not touch the Tk-side pointer) and F2 (lost password events)."""
+
+    def setUp(self):
+        self.lb = Loopback()
+        self.assertTrue(self.lb.ok)
+        self.lb.drain()                                   # periodic check done: reported password False
+
+    def tearDown(self):
+        self.lb.src.stop()
+
+    def pw_events(self, events):
+        return [e.on for e in events if e.kind == "password"]
+
+    def test_f1_input_thread_leaves_pointer_alone(self):
+        lb = self.lb
+        lb.api.pw = True
+        lb.send(A_MAKE, 0, A_VK)
+        lb.settle()
+        self.assertFalse(lb.src.pointer.password)         # unchanged until the Tk thread drains
+        ev = lb.drain()
+        self.assertEqual(kinds(ev)[:2], ["password", "key_down"])
+        self.assertTrue(lb.src.pointer.password)
+
+    def test_f1_duplicate_report_suppressed_on_tk_side(self):
+        lb = self.lb
+        lb.api.pw = True
+        lb.src.pointer.last_pw_check = -1e9               # Tk-side check runs in the same drain
+        lb.send(A_MAKE, 0, A_VK)
+        lb.settle()
+        self.assertEqual(self.pw_events(lb.drain()), [True])
+
+    def test_f2_password_event_survives_age_limit(self):
+        lb = self.lb
+        lb.api.pw = True
+        lb.send(A_MAKE, 0, A_VK)
+        lb.settle()
+        ev = lb.src.drain(time.perf_counter() + R.MAX_AGE + 0.1, lb.api.cursor)
+        self.assertEqual(keys(ev), [])                    # the stale key is dropped
+        self.assertEqual(self.pw_events(ev), [True])      # the state change is not
+
+    def test_f2_resync_then_periodic_check_restores_state(self):
+        lb = self.lb
+        lb.api.pw = True
+        lb.send(A_MAKE, 0, A_VK)
+        lb.settle()
+        lb.src.resync(time.perf_counter(), lb.api.cursor)  # drops the queued password event
+        self.assertEqual(self.pw_events(lb.drain()), [True])
+        lb.api.pw = False
+        lb.src.resync(time.perf_counter(), lb.api.cursor)
+        self.assertEqual(self.pw_events(lb.drain()), [False])
+
+    def test_f2_overflow_drop_is_re_reported(self):
+        lb = self.lb
+        lb.api.pw = True
+        lb.send(A_MAKE, 0, A_VK)                          # queues password(True) first
+        for i in range(40):                               # overflow pushes it out of the deque
+            lb.send(0x10 + i, 0, 0x41 + (i % 26))
+            lb.send(0x10 + i, R.RI_KEY_BREAK, 0x41 + (i % 26))
+        lb.settle()
+        first = lb.drain()
+        if not self.pw_events(first):                     # dropped: the next periodic check reports it
+            later = lb.src.drain(time.perf_counter() + input_poll.PASSWORD_INTERVAL + 0.01, lb.api.cursor)
+            self.assertEqual(self.pw_events(later), [True])
+        self.assertTrue(lb.src.pointer.password)
+        self.assertTrue(all(e.label is None for e in keys(first)))
+
+
 class FallbackAndLifecycleTests(unittest.TestCase):
     def test_registration_failure(self):
         lb = Loopback(register=lambda hwnd: False)

@@ -9,7 +9,7 @@ import tkinter as tk
 from collections import OrderedDict
 
 from . import (__version__, behaviour, config, input_poll, input_raw, previews, render as rendering, scheduler,
-               startup, tray as tray_mod, ui_menu, ui_popup_menu, ui_settings, updater, win32)
+               paths, startup, tray as tray_mod, ui_menu, ui_popup_menu, ui_settings, updater, win32)
 from .config import SIZES, load_cfg, save_cfg
 from .critter import Critter
 from .geometry import RH, RW, X0, Y0
@@ -278,9 +278,10 @@ class DeskCat:
         if info_state == "available" and info["latest"] and self.cfg.get("update_notified") != info["latest"]:
             self.cfg["update_notified"] = info["latest"]
             self._save_soon()
-            if self.tray is not None and hasattr(self.tray, "notify"):
-                self.tray.notify("Desk Cat %s is available" % info["latest"],
-                                 "Click here to see what's new and update in one click.")
+            host = getattr(self.tray, "host", None)
+            if host is not None:
+                host.notify("Desk Cat %s is available" % info["latest"],
+                            "Click here to see what's new and update in one click.", self.head_icon(64))
         if info_state == "installing":
             if self.updater.launch():                       # installer waits for us to exit, then restarts us
                 self.root.after(200, self.quit)
@@ -363,6 +364,12 @@ class DeskCat:
             w = self.settings_win = ui_settings.SettingsWindow(self.root, self, on_close=self._settings_closed,
                                                                 head_icon=self.head_icon)
         w.show(page)
+        hwnd = getattr(w, "hwnd", None)
+        if hwnd and not getattr(w, "_app_id_set", False):
+            # Store Python is a packaged app: without a per-window app ID the taskbar shows Python's logo.
+            win32.set_window_app_id(hwnd, icon_path=paths.resource_path("assets/desk_cat.ico"),
+                                    relaunch_command=startup.relaunch_command())
+            w._app_id_set = True
 
     def _settings_closed(self):
         self.settings_win = None

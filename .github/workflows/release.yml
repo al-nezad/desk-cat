@@ -155,6 +155,10 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: RELEASE_NOTES.md
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v8
         with:
           path: assets
@@ -162,7 +166,8 @@ jobs:
       - name: Publish release
         run: |
           ls -l assets
-          cat > notes.md <<'EOF'
+          { cat RELEASE_NOTES.md 2>/dev/null; echo; echo '---'; echo; } > notes.md
+          cat >> notes.md <<'EOF'
           **Windows: download `DeskCat-Setup.exe` and run it.** It installs Desk Cat for your user (no
           admin needed), adds it to the Start menu so Windows search finds it, and can be removed in
           Settings → Apps. Prefer no install? `DeskCat-<version>-windows-x64.exe` runs as-is.

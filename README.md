@@ -23,7 +23,10 @@
 - **Pet it.** Wiggle the cursor over its head or click it: happy eyes and floating hearts.
 - **Naps.** Leave the computer alone and it falls asleep; any input wakes it.
 - **Private.** In password boxes it closes its eyes and shows no letters. Nothing you type is saved or sent
-  anywhere — Desk Cat has no network code at all.
+  anywhere. The only time Desk Cat goes online is to ask GitHub whether a newer version exists (once a day,
+  can be turned off in Settings → Updates) and to download an update when you click **Update now**.
+- **Updates itself.** When a new version is out, you get a notification and an orange "!" in Settings →
+  Updates; one click installs it.
 - **Yours to style.** 8 coats, 4 sizes, 4 desk colours, green-screen mode for streaming, pause and hide.
 
 <p align="center"><img src="docs/settings.png" alt="Desk Cat settings window" width="720"></p>

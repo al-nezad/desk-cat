@@ -90,7 +90,7 @@ def release_info(data, current):
     digest = asset.get("digest") or ""
     if not digest.startswith("sha256:"):
         raise ValueError("the installer has no checksum")
-    notes = (data.get("body") or "").strip()
+    notes = (data.get("body") or "").split("\n---\n", 1)[0].strip()     # what's new, not download help
     return dict(latest=tag.lstrip("v"), notes=notes[:MAX_NOTES], url=asset.get("browser_download_url"),
                 size=int(asset.get("size") or 0), sha256=digest.split(":", 1)[1].lower(),
                 newer=is_newer(tag, current))

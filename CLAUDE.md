@@ -16,13 +16,17 @@ with a transparent background, and reacts to the user's real input:
   head bob, z's). Any input wakes it. Transitions (idle, nap, petting, look) are smoothed, no jumps.
 - **Privacy:** in a native Win32 password edit (`ES_PASSWORD`) the eyes narrow and no letters are shown —
   checked at every key press. Letters exist only as A–Z/0–9 labels for < 1 s; nothing is logged, stored
-  or sent. No network code.
+  or sent. The only network code is `deskcat/updater.py` (GitHub releases API once a day if enabled, and the
+  installer download on "Update now"; HTTPS to GitHub hosts only; sha256 from the release asset verified).
 - **Settings window** (tray left-click, popup "Open settings…", or launching the app a second time):
   Look (8 coats with live previews, size Mini/Small/Normal/Big, 4 desk colours), Behaviour (key letters,
   green screen, Start with Windows, Pause reactions, nap slider), About. Borderless custom title bar,
   Windows 11 rounded corners, Nunito font, Hugeicons sidebar.
 - **Tray icon** (cat head in the current coat) and a **styled right-click popup** (on the cat or the tray):
   Open settings…, Hide cat / Show cat, Pause reactions, Move to bottom-right, Quit.
+- **Updates:** Settings → Updates (orange "!" when a new version exists, tray notification once per
+  version): Update now downloads `DeskCat-Setup.exe`, verifies its sha256, runs it silently and the installer
+  restarts the cat. Source checkouts see the news but update with git. Release notes come from `RELEASE_NOTES.md`.
 - **Hide / pause:** "Hide cat for 1 hour" (persisted wall-clock deadline), "Hide cat" from the popup
   (until shown; without a tray icon it becomes a 1-hour hide), "Pause reactions" (persisted; the cat
   still naps; drag, popup and click-to-pet still work).

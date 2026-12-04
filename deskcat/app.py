@@ -8,8 +8,8 @@ import time
 import tkinter as tk
 from collections import OrderedDict
 
-from . import (behaviour, config, input_poll, input_raw, previews, render as rendering, scheduler, startup,
-               tray as tray_mod, ui_menu, ui_popup_menu, ui_settings, win32)
+from . import (__version__, behaviour, config, input_poll, input_raw, previews, render as rendering, scheduler,
+               startup, tray as tray_mod, ui_menu, ui_popup_menu, ui_settings, updater, win32)
 from .config import SIZES, load_cfg, save_cfg
 from .critter import Critter
 from .geometry import RH, RW, X0, Y0
@@ -18,6 +18,8 @@ from .win32 import (GWL_EXSTYLE, HWND_TOPMOST, WS_EX_APPWINDOW, WS_EX_LAYERED, W
 
 HIDE_CHECK_S = 1.0                     # while hidden: how often the timed hide is checked
 SAVE_DEBOUNCE_MS = 400                 # nap slider: save once it stops moving
+UPDATE_FIRST_CHECK_MS = 60_000         # automatic update check: a minute after start, then hourly 'is it due?'
+UPDATE_POLL_MS = 3_600_000
 
 
 def _no_wake():
@@ -72,6 +74,9 @@ class DeskCat:
         self._save_job = None
         self._dark = set()                            # {"lock", "display_off"} while nobody can see the cat
         self.watcher = None                           # display/activate events when there is no tray
+        self.updater = updater.Updater(__version__, updater.is_supported(), self._update_changed_threadsafe)
+        self.updater.info["auto"] = bool(self.cfg.get("update_check", True))
+        self._update_job = None
 
         self.critter = Critter(self, now, bounds=win32.work_area_for_point)
         self.build_menu()                             # native menu: fallback only (styled popup first)
@@ -108,12 +113,19 @@ class DeskCat:
             if not self.watcher.start():
                 self.watcher = None
         self._apply_hidden(time.time())
+        self._update_job = self.root.after(UPDATE_FIRST_CHECK_MS, self._auto_update_check)
         if self.cfg.get("first_run"):
             self.set_settings(first_run=False)
             self.open_settings()
 
     def stop(self):
         """Idempotent teardown of everything start() created (also safe if start() never ran)."""
+        if self._update_job is not None:
+            try:
+                self.root.after_cancel(self._update_job)
+            except tk.TclError:
+                pass
+            self._update_job = None
         if self.settings_win is not None:
             try:
                 self.settings_win.close()
@@ -197,6 +209,7 @@ class DeskCat:
             behaviour.set_paused(self, bool(self.cfg["paused"]), time.perf_counter(), self.cursor)
         self.cfg.update(behaviour.persisted(self))
         self._sync_labels()
+        self.updater.info["auto"] = bool(self.cfg.get("update_check", True))
         if self.cfg["size"] != old["size"]:
             self.k = SIZES[self.cfg["size"]]
             w, h = self.win_size()
@@ -236,6 +249,45 @@ class DeskCat:
 
     def last_save_ok(self):
         return not self.save_failed
+
+    # ---------------------------------------------------------- updates (updater.py)
+    def update_info(self):
+        return self.updater.snapshot()
+
+    def check_updates_now(self):
+        self.updater.check()
+
+    def install_update(self):
+        self.updater.install()
+
+    def _auto_update_check(self):
+        """Hourly: run the daily automatic check when it is due (and the user hasn't turned it off)."""
+        self._update_job = self.root.after(UPDATE_POLL_MS, self._auto_update_check)
+        if self.updater.due(self.cfg.get("update_last_check"), self.cfg.get("update_check", True)):
+            self.updater.check()
+
+    def _update_changed_threadsafe(self):
+        self.call_soon(self._update_changed)                # worker thread -> Tk thread
+
+    def _update_changed(self):
+        info = self.updater.snapshot()
+        info_state = info["state"]
+        if info_state in ("none", "available") and info.get("checked_at"):
+            self.cfg["update_last_check"] = info["checked_at"]
+            self._save_soon()
+        if info_state == "available" and info["latest"] and self.cfg.get("update_notified") != info["latest"]:
+            self.cfg["update_notified"] = info["latest"]
+            self._save_soon()
+            if self.tray is not None and hasattr(self.tray, "notify"):
+                self.tray.notify("Desk Cat %s is available" % info["latest"],
+                                 "Click here to see what's new and update in one click.")
+        if info_state == "installing":
+            if self.updater.launch():                       # installer waits for us to exit, then restarts us
+                self.root.after(200, self.quit)
+                return
+        if self.tray is not None:
+            self.tray.refresh_tip()
+        self._notify()
 
     def subscribe(self, fn):
         self._subs.append(fn)
@@ -303,14 +355,14 @@ class DeskCat:
     def is_paused(self):
         return bool(self.paused)
 
-    def open_settings(self):
+    def open_settings(self, page=None):
         if self.is_hidden():
             self.unhide()
         w = self.settings_win
         if w is None or not w.alive:
             w = self.settings_win = ui_settings.SettingsWindow(self.root, self, on_close=self._settings_closed,
                                                                 head_icon=self.head_icon)
-        w.show()
+        w.show(page)
 
     def _settings_closed(self):
         self.settings_win = None
@@ -364,6 +416,8 @@ class DeskCat:
         """DisplayWatcher events (the tray routes its own): second launch -> settings; display changes."""
         if ev.kind == "activate":
             self.open_settings()
+        elif ev.kind == "balloon_click":
+            self.open_settings("updates")
         else:
             self.on_system_event(ev.kind, ev.x, ev.y)
 

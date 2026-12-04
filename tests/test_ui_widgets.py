@@ -442,7 +442,7 @@ class SettingsWindowTests(unittest.TestCase):
         order = self.h.focus_order()
         self.assertIn(self.w.nap, order)
         self.assertNotIn(self.w.tiles["pepper"], order)
-        self.assertTrue(self.w.nav["behave"].selected and not self.w.nav["look"].selected)
+        self.assertTrue(self.w.nav["behaviour"].selected and not self.w.nav["look"].selected)
         self.w.set_page("about")
         self.assertNotIn(self.w.nap, self.h.focus_order())
 

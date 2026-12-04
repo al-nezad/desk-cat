@@ -181,6 +181,7 @@ _decl(_user32x, "AllowSetForegroundWindow", wt.BOOL, wt.DWORD)
 _decl(_user32x, "CreateIconIndirect", wt.HICON, ctypes.POINTER(ICONINFO))
 _decl(_user32x, "DestroyIcon", wt.BOOL, wt.HICON)
 _decl(shell32, "Shell_NotifyIconW", wt.BOOL, wt.DWORD, ctypes.POINTER(NOTIFYICONDATAW))
+_decl(shell32, "SetCurrentProcessExplicitAppUserModelID", ctypes.c_long, wt.LPCWSTR)
 _decl(shell32, "SHGetKnownFolderPath", ctypes.c_long, ctypes.POINTER(GUID), wt.DWORD, VP, ctypes.POINTER(VP))
 _decl(ole32, "CoTaskMemFree", None, VP)
 # session lock / display power notifications for the host window
@@ -310,6 +311,18 @@ def reassert_topmost(hwnds):
 
 
 _mutex = None
+
+
+APP_USER_MODEL_ID = "al-nezad.DeskCat"
+
+
+def set_app_user_model_id(app_id=APP_USER_MODEL_ID):
+    """Give the process its own taskbar identity (before any window exists), so its windows group as
+    "Desk Cat" with the cat icon instead of under pythonw.exe's Python icon. True on success."""
+    try:
+        return shell32.SetCurrentProcessExplicitAppUserModelID(app_id) == 0
+    except (AttributeError, OSError):
+        return False
 
 
 def acquire_single_instance(name="DeskCat.SingleInstance"):

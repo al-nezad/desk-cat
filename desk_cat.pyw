@@ -34,7 +34,8 @@ from deskcat.startup import STARTUP_LNK  # noqa: E402,F401
 from deskcat.timing import (CAT_BLINK, FRAME, IDLE_POLL_MS, MOUSE_BLINK, MOUSE_EAR,  # noqa: E402,F401
                             MOUSE_SNIFF, TAIL_BURST, in_window)
 from deskcat.win32 import (LayeredWindow, acquire_single_instance, cursor_pos, gdi32,  # noqa: E402,F401
-                           kernel32, last_input_tick, signal_running_instance, user32, winmm, work_area)
+                           kernel32, last_input_tick, set_app_user_model_id, signal_running_instance,
+                           user32, winmm, work_area)
 
 
 def main():
@@ -43,6 +44,7 @@ def main():
             user32.MessageBoxW(None, "Desk Cat is already running.\n\nQuit the running cat (right-click it) "
                                "and start Desk Cat again.", "Desk Cat", 0x40)   # an old version: no host window
         return
+    set_app_user_model_id()                                     # own taskbar icon, not Python's
     app = DeskCat()
     try:
         app.start()                                             # threads start once mainloop runs

@@ -384,9 +384,12 @@ class SettingsWindow:
             self.top.update_idletasks()
             hwnd = win32.hwnd_of(self.top)
             win32.set_ex_style(hwnd, add=win32.WS_EX_APPWINDOW, remove=win32.WS_EX_TOOLWINDOW)
-            big = self.head_icon(32) if self.head_icon else self.theme.icon("CatIcon", 32, T.ACCENT)
-            self._icon = ImageTk.PhotoImage(big, master=self.top)
-            self.top.iconphoto(False, self._icon)
+            sizes = (48, 32, 24, 16)                  # taskbar (big) and title/alt-tab (small) icons
+            imgs = [self.head_icon(px) if self.head_icon else self.theme.icon("CatIcon", px, T.ACCENT)
+                    for px in sizes]
+            self._icons = [ImageTk.PhotoImage(im, master=self.top) for im in imgs]
+            self._icon = self._icons[0]
+            self.top.iconphoto(False, *self._icons)
             self.top.deiconify()
             win32.round_corners(hwnd)
             self.hwnd, self.shown = hwnd, True

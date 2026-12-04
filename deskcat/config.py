@@ -16,6 +16,7 @@ Paths are module globals read at call time, so tests can patch `CFG_DIR` and `CF
 """
 import json
 import math
+import re
 import os
 import tempfile
 import time
@@ -29,7 +30,7 @@ CFG = os.path.join(CFG_DIR, "settings.json")
 SCHEMA_VERSION = 2
 DEFAULTS = dict(coat="pepper", size="Normal", desk="classic", letters=True, green=False, x=None, y=None,
                 nap_after=45, schema=SCHEMA_VERSION, input_backend="poll", paused=False, hidden_until=None,
-                first_run=True)
+                first_run=True, update_check=True, update_last_check=None, update_notified="", update_skipped="")
 SIZES = {"Big": 0.35, "Normal": 0.24, "Small": 0.18, "Mini": 0.13}
 COAT_NAMES = {"pepper": "Black · green eyes", "gold": "Black · gold eyes", "calico": "Calico",
               "greywhite": "Grey & white", "silver": "Silver shaded", "mochi": "Mochi", "luna": "Luna",
@@ -44,6 +45,8 @@ TMP_PREFIX, TMP_SUFFIX = "settings.", ".tmp"  # save_cfg's temp files (tempfile.
 STALE_TMP_AGE = 60.0                       # s; older temp files are leftovers of a crash during a save
 REPLACE_RETRY_DELAYS = (0.01, 0.02, 0.04, 0.06, 0.07)   # s, 0.2 s in total: AV/indexer locks on settings.json
 _sleep = time.sleep                        # module attribute so tests can patch it
+UPDATE_CHECK_SKEW = 86400                  # s; a last-check time further in the future than this is rejected
+VERSION_RE = re.compile(r"v?\d{1,4}(\.\d{1,4}){1,3}([-+][0-9A-Za-z.-]{1,20})?")   # "1.1.3", "v1.2.0-rc1"
 
 
 # ------------------------------------------------------------------ validation (pure)
@@ -87,7 +90,7 @@ def validate_cfg(raw, now=None, existed=True):
         if key in raw and out[key] != v:
             bad(key, f"invalid {v!r}")
 
-    for key in ("letters", "green", "paused"):
+    for key in ("letters", "green", "paused", "update_check"):
         v = raw.get(key, DEFAULTS[key])
         out[key] = v if isinstance(v, bool) else DEFAULTS[key]
         if key in raw and not isinstance(v, bool):
@@ -126,6 +129,22 @@ def validate_cfg(raw, now=None, existed=True):
         out["hidden_until"] = None
         if not (_is_num(v) and v <= now):                                # an expired deadline is normal
             bad("hidden_until", f"invalid or too far ahead {v!r}")
+
+    v = raw.get("update_last_check")                                     # wall-clock epoch s of the last check
+    if v is None:
+        out["update_last_check"] = None
+    elif _is_num(v) and 0 <= v <= now + UPDATE_CHECK_SKEW:
+        out["update_last_check"] = float(v)
+    else:
+        out["update_last_check"] = None                                  # garbage or clock skew: check again
+        bad("update_last_check", f"invalid or in the future {v!r}")
+
+    for key in ("update_notified", "update_skipped"):                    # a release version, or "" for none
+        v = raw.get(key, "")
+        ok = isinstance(v, str) and (v == "" or VERSION_RE.fullmatch(v.strip()) is not None)
+        out[key] = v.strip() if ok else ""
+        if not ok:
+            bad(key, f"not a version {v!r}")
 
     schema = raw.get("schema")
     v1 = not (isinstance(schema, int) and not isinstance(schema, bool) and schema >= 2)

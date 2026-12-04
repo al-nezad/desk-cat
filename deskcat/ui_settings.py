@@ -10,6 +10,7 @@ Window: borderless Toplevel with a canvas-drawn 44 px title bar (drag = plain ge
 modal move loop), WS_EX_APPWINDOW for a taskbar button, Windows 11 DWM rounded corners (square on
 Win10). Size 770x564 logical px, scaled by the monitor DPI and shrunk to fit the work area.
 """
+import datetime
 import os
 import sys
 import tkinter as tk
@@ -22,10 +23,12 @@ from . import ui_widgets as W
 from . import win32
 from .paths import APP_DIR
 
-PAGES = ("look", "behave", "about")
+PAGES = ("look", "behaviour", "updates", "about")
+PAGE_ALIASES = {"behave": "behaviour", "update": "updates"}
 X0, Y0 = T.SIDEBAR_W + 22, T.TITLE_H + 16          # main area origin (mockup: main padding 16/22)
 LEFT_W, RIGHT_X, RIGHT_W = 312, 534, 214
 HIDE_SECONDS = 3600
+SOURCE_NOTE = "You're running Desk Cat from source — update with git pull."
 SAVE_WARNING = "Settings couldn't be saved — check the settings folder."
 BACKENDS = {"poll": "Polling", "polling": "Polling", "raw": "Raw Input", "rawinput": "Raw Input"}
 PRIVACY = ("Keys are only used to move the paws and show the letter for under a second. Nothing is "
@@ -55,7 +58,9 @@ class SettingsWindow:
         self.host.on_escape = self.close
         self.pages = {p: [] for p in PAGES}
         self.page = None
+        page = PAGE_ALIASES.get(page, page)
         self._first_page = page if page in PAGES else "look"
+        self._cond = {}                                     # widget -> shown? (state-dependent, inside a page)
         self._tile_queue, self._tile_job = [], None
         self._build()
         self._bind()
@@ -99,7 +104,8 @@ class SettingsWindow:
         add(W.CircleButton(695, 7, "min", self.minimize))
         add(W.CircleButton(734, 7, "close", self.close))
         self.nav = {}
-        for i, (p, icon, label) in enumerate((("look", "PaintBoardIcon", "Look"), ("behave", "PawPrintIcon", "Behaviour"),
+        for i, (p, icon, label) in enumerate((("look", "PaintBoardIcon", "Look"), ("behaviour", "PawPrintIcon", "Behaviour"),
+                                              ("updates", "Download04Icon", "Updates"),
                                               ("about", "InformationCircleIcon", "About"))):
             self.nav[p] = add(W.NavItem(12, 54 + 45 * i, icon, label, on_select=lambda w, p=p: self.set_page(p)))
         add(W.Label(24, T.WIN_H - 14 - 17.4, f"v{self.version}" if self.version[0].isdigit() else self.version,
@@ -107,6 +113,7 @@ class SettingsWindow:
         self._build_look()
         self._build_behaviour()
         self._build_preview_column()
+        self._build_updates()
         self._build_about()
         # footer on every page, shown only while the last settings save failed (QA F3)
         self.save_warn = add(W.Label(X0, T.WIN_H - 14 - 17.4, SAVE_WARNING, size=12, weight=700,
@@ -142,7 +149,7 @@ class SettingsWindow:
 
     def _build_behaviour(self):
         add = self._add
-        self._h2(X0, Y0, "Behaviour", "behave")
+        self._h2(X0, Y0, "Behaviour", "behaviour")
         cx, cw = X0 + 14, LEFT_W - 28                       # card content box
         text_w = cw - 42 - 12
         rows = [("Show key letters", "Letters pop up above the paws. Hidden in password boxes."),
@@ -155,31 +162,110 @@ class SettingsWindow:
             y += h
             dividers.append(y)
         card_h = 2 + sum(heights) + 2
-        add(W.Panel(X0, 88, LEFT_W, card_h, T.CARD, radius=14, dividers=dividers), "behave")
+        add(W.Panel(X0, 88, LEFT_W, card_h, T.CARD, radius=14, dividers=dividers), "behaviour")
         self.toggles = {}
         y = 88 + 2
         for (title, help_), h, key in zip(rows, heights, ("letters", "green", "startup", "paused")):
             text_h = 14 * 1.45 + (len(self.theme.wrap(help_, 600, 12, text_w)) * 12 * 1.45 if help_ else 0)
             ty = y + (h - text_h) / 2
-            add(W.Label(cx, ty, title, size=14, bg=T.CARD), "behave")
+            add(W.Label(cx, ty, title, size=14, bg=T.CARD), "behaviour")
             if help_:
-                add(W.Label(cx, ty + 14 * 1.45, help_, size=12, color=T.MUTED, bg=T.CARD, w=text_w, wrap=True), "behave")
+                add(W.Label(cx, ty + 14 * 1.45, help_, size=12, color=T.MUTED, bg=T.CARD, w=text_w, wrap=True), "behaviour")
             self.toggles[key] = add(W.Toggle(cx + cw - 42, y + (h - 24) / 2, False,
-                                             on_change=lambda v, k=key: self._toggle(k, v)), "behave")
+                                             on_change=lambda v, k=key: self._toggle(k, v)), "behaviour")
             y += h
-        add(W.Label(cx, y + 11, "Nap after no input", size=14, bg=T.CARD), "behave")
-        self.nap_pill = add(W.ValuePill(cx + cw, y + 11, "45 s"), "behave")
+        add(W.Label(cx, y + 11, "Nap after no input", size=14, bg=T.CARD), "behaviour")
+        self.nap_pill = add(W.ValuePill(cx + cw, y + 11, "45 s"), "behaviour")
         self.nap = add(W.Slider(cx, y + 11 + 20 + 9, cw, T.NAP_MIN, T.NAP_MAX, T.NAP_STEP, 45,
-                                on_change=self._nap_changed), "behave")
+                                on_change=self._nap_changed), "behaviour")
 
     def _build_preview_column(self):
-        add, both = self._add, ("look", "behave")
+        add, both = self._add, ("look", "behaviour")
         self._h2(RIGHT_X, Y0, "Preview", *both)
         self.pane = add(W.PreviewPane(RIGHT_X, 88, RIGHT_W, 252), *both)
         self.caption = add(W.Label(RIGHT_X, 349, "", size=12, color=T.MUTED, w=RIGHT_W, align="c", line=17 / 12), *both)
         add(W.Button(RIGHT_X, 380, "Move cat to bottom-right", self.ctl.reset_position), *both)
         self.hide_btn = add(W.Button(RIGHT_X, 426, "Hide cat for 1 hour", self._hide_clicked), *both)
         add(W.Button(RIGHT_X, 472, "Done", self.close, primary=True), *both)
+
+    def _build_updates(self):
+        """Updates page: version + status + check button, auto-check toggle; release notes, Update now, progress."""
+        add, pg = self._add, "updates"
+        full_w = T.WIN_W - X0 - 22
+        cx, cw = X0 + 14, full_w - 28
+        self._h2(X0, Y0, "Updates", pg)
+        row1, row2 = 82, 47
+        add(W.Panel(X0, 88, full_w, 2 + row1 + row2 + 2, T.CARD, radius=14, dividers=[2 + row1]), pg)
+        text_w = cw - 180 - 16
+        self.upd_title = add(W.Label(cx, 88 + 2 + 12, "Desk Cat", size=14, weight=800, bg=T.CARD, w=text_w), pg)
+        self.upd_status = add(W.Label(cx, 88 + 2 + 12 + 20.3 + 2, "", size=12.5, bg=T.CARD, color=T.MUTED, w=text_w,
+                                      wrap=True, rows=2, line=1.4), pg)
+        self.upd_check = add(W.Button(X0 + full_w - 14 - 180, 88 + 2 + (row1 - 38) / 2, "Check for updates",
+                                      self._check_clicked, w=180, soft=True, bg=T.CARD), pg)
+        y2 = 88 + 2 + row1
+        add(W.Label(cx, y2 + (row2 - 20.3) / 2, "Check for updates automatically", size=14, bg=T.CARD), pg)
+        self.upd_auto = add(W.Toggle(cx + cw - 42, y2 + (row2 - 24) / 2, True,
+                                     on_change=lambda v: self.ctl.set_settings(update_check=v)), pg)
+        ny = 88 + 2 + row1 + row2 + 2 + 20
+        self.upd_notes_h = add(W.Label(X0, ny, "What's new", size=13, weight=800, line=19 / 13, w=full_w), pg)
+        self.upd_notes = add(W.NotesBox(X0, ny + 26, full_w, 150), pg)
+        by = ny + 26 + 150 + 16
+        self.upd_btn = add(W.Button(X0, by, "Update now", self._install_clicked, w=200, primary=True), pg)
+        self.upd_prog = add(W.Label(X0 + 216, by + 1, "", size=12, color=T.MUTED, w=full_w - 216, line=17.4 / 12), pg)
+        self.upd_bar = add(W.ProgressBar(X0 + 216, by + 24, full_w - 216), pg)
+        self.upd_source = add(W.Label(X0, by + 10, SOURCE_NOTE, size=12.5, color=T.MUTED, w=full_w), pg)
+
+    def _cond_visible(self, widget, on):
+        """Show/hide a widget inside a page depending on state; applied now if its page is showing."""
+        self._cond[widget] = on
+        if widget in self.pages.get(self.page, ()):
+            self.host.set_visible([widget], on)
+
+    def _check_clicked(self):
+        fn = getattr(self.ctl, "check_updates_now", None)
+        if fn is not None:
+            fn()
+
+    def _install_clicked(self):
+        fn = getattr(self.ctl, "install_update", None)
+        if fn is not None:
+            fn()
+
+    def _refresh_updates(self):
+        fn = getattr(self.ctl, "update_info", None)          # a controller without an updater: page says so
+        info = dict(fn() or {}) if fn is not None else {"state": "unavailable"}
+        st = info.get("state") or "idle"
+        current = clean_version(info.get("current")) or self.version
+        latest = clean_version(info.get("latest"))
+        supported = info.get("supported", True)
+        self.nav["updates"].set_badge(st == "available")
+        self.upd_title.set_text(f"Desk Cat {current}")
+        status, color = update_status(info, current, latest)
+        self.upd_status.set_text(status)
+        self.upd_status.set_color(color)
+        busy = st in ("checking", "downloading", "installing")
+        self.upd_check.set_text("Checking…" if st == "checking" else
+                                "Try again" if st == "error" and not latest else "Check for updates")
+        self.upd_check.set_disabled(busy or st == "unavailable")
+        auto = info.get("auto", self.ctl.settings().get("update_check", True))
+        if not self.upd_auto.pressed:
+            self.upd_auto.set_value(bool(auto), animate=self.shown)
+        has_update = bool(latest) and st in ("available", "downloading", "installing", "error")
+        self.upd_notes_h.set_text(f"What's new in Desk Cat {latest}" if latest else "What's new")
+        self.upd_notes.set_text(info.get("notes") or "No release notes.")
+        for w in (self.upd_notes_h, self.upd_notes):
+            self._cond_visible(w, has_update)
+        can_install = has_update and supported
+        self.upd_btn.set_text({"downloading": "Updating…", "installing": "Installing…",
+                               "error": "Try again"}.get(st, "Update now"))
+        self.upd_btn.set_disabled(st in ("downloading", "installing"))
+        self.upd_prog.set_text(progress_text(info))
+        self.upd_prog.set_color(T.ACCENT_TEXT if st == "error" else T.MUTED)
+        self.upd_bar.set_value(1.0 if st == "installing" else info.get("progress") or 0.0)
+        self._cond_visible(self.upd_btn, can_install)
+        self._cond_visible(self.upd_prog, can_install)
+        self._cond_visible(self.upd_bar, can_install and st in ("downloading", "installing"))
+        self._cond_visible(self.upd_source, has_update and not supported)
 
     def _build_about(self):
         add = self._add
@@ -222,6 +308,7 @@ class SettingsWindow:
         c.bind("<ButtonPress-1>", lambda e: (c.focus_set(), h.pointer_down(e.x, e.y, e.x_root, e.y_root)))
         c.bind("<ButtonRelease-1>", lambda e: h.pointer_up(e.x, e.y, e.x_root, e.y_root))
         c.bind("<Leave>", lambda e: h.pointer_leave())
+        c.bind("<MouseWheel>", lambda e: h.wheel(e.x, e.y, e.delta))     # scrolls the release notes
         c.bind("<Key>", self._key)
         c.bind("<Tab>", self._key)
         c.bind("<Shift-Tab>", self._key)
@@ -312,6 +399,7 @@ class SettingsWindow:
             self.nap_pill.set_text(T.fmt_seconds(self.nap.value))
         self.hide_btn.set_text("Show cat now" if self.is_hidden() else "Hide cat for 1 hour")
         self.host.set_visible([self.save_warn], not self.ctl.last_save_ok())
+        self._refresh_updates()
         if self.about_input is not None:
             self.about_input.set_text(f"{BACKENDS.get(cfg.get('input_backend', 'poll'), 'Polling')}. "
                                       "Only key up/down state is read; key presses are never recorded.")
@@ -364,13 +452,15 @@ class SettingsWindow:
 
     # ------------------------------------------------------------------ pages, show, close
     def set_page(self, page):
+        page = PAGE_ALIASES.get(page, page)
         if page not in self.pages:
             page = "look"
         self.page = page
         on = set(self.pages[page])
         paged = {w for ws in self.pages.values() for w in ws}
         self.host.set_visible([w for w in paged if w not in on], False)
-        self.host.set_visible(self.pages[page], True)
+        self.host.set_visible([w for w in self.pages[page] if self._cond.get(w, True)], True)
+        self.host.set_visible([w for w in self.pages[page] if not self._cond.get(w, True)], False)
         for p, n in self.nav.items():
             n.set_selected(p == page)
 
@@ -445,3 +535,78 @@ def caption_text(theme, coat_name, desk, size, width):
         if theme.text_width(t, 600, 12) <= width - 8:
             return t
     return coat_name
+
+
+def clean_version(v):
+    """'v1.2.0' -> '1.2.0'; None/'' -> ''."""
+    v = str(v or "").strip()
+    return v[1:] if v[:1] in ("v", "V") and v[1:2].isdigit() else v
+
+
+def fmt_checked(ts, now=None):
+    """'14:05' today, 'yesterday', else '3 Dec'."""
+    try:
+        d = datetime.datetime.fromtimestamp(float(ts))
+    except (TypeError, ValueError, OSError, OverflowError):
+        return ""
+    today = (now or datetime.datetime.now()).date()
+    if d.date() == today:
+        return d.strftime("%H:%M")
+    if (today - d.date()).days == 1:
+        return "yesterday"
+    return f"{d.day} {d.strftime('%b')}"
+
+
+def fmt_size(n):
+    try:
+        n = int(n)
+    except (TypeError, ValueError):
+        return ""
+    return f"{n / 1048576:.1f} MB" if n > 0 else ""
+
+
+def friendly_error(info):
+    """Plain words for the updater's error (its raw text is never shown)."""
+    err = str(info.get("error") or "").lower()
+    if info.get("latest"):
+        if "sha" in err or "hash" in err or "verif" in err:
+            return "The download was damaged, so nothing was installed. Please try again."
+        if "space" in err or "disk" in err:
+            return "There isn't enough free disk space for the update."
+        return "The update couldn't be installed. Nothing was changed. Please try again."
+    return "Couldn't check for updates. Check your internet connection and try again."
+
+
+def update_status(info, current, latest):
+    """(status line, colour) for the Updates page."""
+    st = info.get("state") or "idle"
+    if not info.get("supported", True) and st not in ("checking", "error", "available"):
+        return SOURCE_NOTE, T.MUTED                       # with an update, the note sits where the button would
+    if st == "unavailable":
+        return "Updates aren't available in this version.", T.MUTED
+    if st == "checking":
+        return "Checking for updates…", T.MUTED
+    if st == "none":
+        when = fmt_checked(info.get("checked_at")) if info.get("checked_at") else ""
+        return "You're up to date" + (f" · checked {when}" if when else ""), T.MUTED
+    if st in ("available", "downloading", "installing"):
+        return f"Desk Cat {latest} is available", T.ACCENT_TEXT
+    if st == "error":                                    # with a known update the error shows by the button
+        return (f"Desk Cat {latest} is available", T.ACCENT_TEXT) if latest else (friendly_error(info), T.ACCENT_TEXT)
+    return "Desk Cat looks for a new version once a day." if info.get("auto", True) else \
+        "Automatic checks are off.", T.MUTED
+
+
+def progress_text(info):
+    st = info.get("state")
+    size = fmt_size(info.get("size"))
+    if st == "available":
+        return f"Download size {size}" if size else ""
+    if st == "downloading":
+        pct = int(round(100 * min(1.0, max(0.0, float(info.get("progress") or 0)))))
+        return f"Downloading {size}… {pct}%" if size else f"Downloading… {pct}%"
+    if st == "installing":
+        return "Installing… Desk Cat will restart"
+    if st == "error" and info.get("latest"):
+        return friendly_error(info)
+    return ""

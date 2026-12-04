@@ -220,6 +220,11 @@ class Host:
         if w is not None:
             w.on_motion(lx, ly)
 
+    def wheel(self, x, y, delta):
+        """Mouse wheel over a widget (delta > 0 = away from the user, like Tk's e.delta). True if used."""
+        w = self.widget_at(*self._logical(x, y))
+        return bool(w is not None and w.on_wheel(delta))
+
     def pointer_leave(self):
         if self.captured is None and self.hovered is not None:
             self.hovered.on_leave()
@@ -309,6 +314,8 @@ class Widget:
     def set_disabled(self, on):
         if on != self.disabled:
             self.disabled = on
+            if on:
+                self.hover = self.pressed = False
             self.invalidate()
 
     def set_focus(self, on, show_ring=True):
@@ -343,6 +350,9 @@ class Widget:
 
     def on_motion(self, lx, ly):
         pass
+
+    def on_wheel(self, delta):
+        return False
 
     def on_drag(self, lx, ly, rx, ry):
         pass
@@ -392,14 +402,19 @@ class Label(Widget):
     margin = 0
 
     def __init__(self, x, y, text, *, size=14, weight=600, color=T.TEXT, bg=T.WIN, w=None, align="l",
-                 wrap=False, line=1.45, theme=None):
+                 wrap=False, line=1.45, theme=None, rows=1):
         self.size, self.weight, self.color, self.align, self.wrap_, self.line = size, weight, color, align, wrap, line
         self._measure = theme or T.Theme(1.0)
         self.text = text
         lines = self._lines(w)
         # +4 % +4 px: hinted glyphs at other scales run slightly wider than the 100 % measurement
         width = w if w is not None else max(self._measure.text_width(s, weight, size) for s in lines) * 1.04 + 4
-        super().__init__(x, y, width, size * line * len(lines), bg=bg)
+        super().__init__(x, y, width, size * line * max(rows, len(lines)), bg=bg)
+
+    def set_color(self, color):
+        if color != self.color:
+            self.color = color
+            self.invalidate()
 
     def _lines(self, w):
         if self.wrap_ and w:
@@ -499,9 +514,15 @@ class NavItem(Widget):
     def __init__(self, x, y, icon, label, *, selected=False, on_select=None, w=154, h=41, bg=T.SIDE):
         super().__init__(x, y, w, h, bg=bg)
         self.icon, self.label, self.selected, self.on_select = icon, label, selected, on_select
+        self.badge = False                 # orange "!" dot (e.g. an update is available)
 
     def content_key(self, now):
-        return (self.selected,)
+        return (self.selected, self.badge)
+
+    def set_badge(self, on):
+        if on != self.badge:
+            self.badge = on
+            self.invalidate()
 
     def set_selected(self, on):
         if on != self.selected:
@@ -524,10 +545,19 @@ class NavItem(Widget):
         icon = th.icon(self.icon, 21, fg)
         T.paste_icon(img, icon, x0 + S(12), (y0 + y1 - icon.height) // 2)
         T.text(img, (x0 + S(43), (y0 + y1) / 2), self.label, th.font(700, 14), fg, "lm")
+        if self.badge:
+            draw_badge(img, th, x1 - S(22), (y0 + y1) / 2)
 
     def activate(self):
         if self.on_select:
             self.on_select(self)
+
+
+def draw_badge(img, th, cx, cy, d=17):
+    """Orange circle with a white '!' (update available)."""
+    S = th.S
+    T.circle(img, cx, cy, S(d) / 2, T.ACCENT)
+    T.text(img, (cx, cy + S(0.5)), "!", th.font(800, 12), T.WHITE, "mm")
 
 
 class CircleButton(Widget):
@@ -606,12 +636,12 @@ class TitleBar(Widget):
 
 
 class Button(Widget):
-    """Pill button, 214x38. Primary = accent (Done); secondary = white."""
+    """Pill button, 214x38. Primary = accent (Done); secondary = white; soft = peach-grey (on white cards)."""
     radius = 19
 
-    def __init__(self, x, y, text, on_click=None, *, w=214, h=38, primary=False, bg=T.WIN):
+    def __init__(self, x, y, text, on_click=None, *, w=214, h=38, primary=False, soft=False, bg=T.WIN):
         super().__init__(x, y, w, h, bg=bg)
-        self.text, self.on_click, self.primary = text, on_click, primary
+        self.text, self.on_click, self.primary, self.soft = text, on_click, primary, soft
         self.radius = h / 2
 
     def set_text(self, text):
@@ -628,6 +658,11 @@ class Button(Widget):
             if self.pressed:
                 fill = T.mix(T.ACCENT_HOVER, "#000000", .08)
             fg = T.WHITE
+        elif self.soft:
+            fill = T.mix(T.SIDE, T.LINE, .5) if self.hover else T.SIDE
+            if self.pressed:
+                fill = T.LINE
+            fg = T.TEXT
         else:
             fill = T.SIDE if self.hover else T.CARD
             if self.pressed:
@@ -984,3 +1019,122 @@ class Swatch(Selectable):
             T.rrect(img, (x0 + max(1, S(1)), y0 + max(1, S(1)), x1 - max(1, S(1)), y1 - max(1, S(1))), S(10), fill=case)
         T.rrect(img, (x0 + S(7), y0 + S(7), x1 - S(7), y0 + S(13)), S(3), fill=key)
         T.rrect(img, (x0 + S(7), y0 + S(16), x0 + S(17), y0 + S(22)), S(3), fill=acc)
+
+
+class ProgressBar(Widget):
+    """Thin rounded progress bar (accent fill on a soft track); value 0..1."""
+    interactive = focusable = False
+    margin = 0
+
+    def __init__(self, x, y, w, h=8, *, bg=T.WIN):
+        super().__init__(x, y, w, h, bg=bg)
+        self.value = 0.0
+
+    def set_value(self, v):
+        v = min(1.0, max(0.0, float(v or 0)))
+        if round(v * 400) != round(self.value * 400):
+            self.value = v
+            self.invalidate()
+
+    def content_key(self, now):
+        return (round(self.value * 400),)
+
+    def draw(self, img, th, box, now):
+        x0, y0, x1, y1 = box
+        r = (y1 - y0) / 2
+        T.rrect(img, box, r, fill=T.TOGGLE_OFF)
+        if self.value > 0:
+            T.rrect(img, (x0, y0, max(x0 + 2 * r, x0 + (x1 - x0) * self.value), y1), r, fill=T.ACCENT)
+
+
+class NotesBox(Widget):
+    """Scrollable, read-only release notes on a white card. Plain text; '- '/'* ' lines become bullets with a
+    hanging indent, '#' lines are bold, ** and backticks are dropped. Wheel / arrows / PageUp/Down scroll."""
+    radius = 14
+    PAD, SIZE, LINE = 14, 12.5, 1.5
+
+    def __init__(self, x, y, w, h, text="", *, bg=T.WIN):
+        super().__init__(x, y, w, h, bg=bg)
+        self.text, self.scroll = text, 0
+        self._lines_cache = None
+
+    def set_text(self, text):
+        if text != self.text:
+            self.text, self.scroll, self._lines_cache = text, 0, None
+            self.invalidate()
+
+    def content_key(self, now):
+        return (self.text, self.scroll)
+
+    def lines(self, th):
+        """[(text, weight, indent_px_logical)] wrapped to the box width at the theme's scale."""
+        key = (self.text, th.scale)
+        if self._lines_cache and self._lines_cache[0] == key:
+            return self._lines_cache[1]
+        out, width = [], self.w - 2 * self.PAD - 10
+        for raw in (self.text or "").replace("\r\n", "\n").split("\n"):
+            s = raw.strip().replace("**", "").replace("`", "")
+            if not s:
+                out.append(("", 600, 0))
+                continue
+            weight, bullet = 600, False
+            if s.startswith("#"):
+                s, weight = s.lstrip("#").strip(), 800
+            elif s[:2] in ("- ", "* ", "• "):
+                s, bullet = s[2:].strip(), True
+            ind = 14 if bullet else 0
+            for i, part in enumerate(th.wrap(s, weight, self.SIZE, width - ind) or [""]):
+                out.append((("• " if bullet and i == 0 else "") + part, weight, 0 if (bullet and i == 0) else ind))
+        while out and not out[-1][0]:
+            out.pop()
+        self._lines_cache = (key, out)
+        return out
+
+    def visible_rows(self):
+        return max(1, int((self.h - 2 * self.PAD) // (self.SIZE * self.LINE)))
+
+    def max_scroll(self, th=None):
+        return max(0, len(self.lines(th or (self.host.theme if self.host else T.Theme(1.0)))) - self.visible_rows())
+
+    def scroll_by(self, rows):
+        new = min(self.max_scroll(), max(0, self.scroll + rows))
+        if new != self.scroll:
+            self.scroll = new
+            self.invalidate()
+            return True
+        return False
+
+    def on_wheel(self, delta):
+        self.scroll_by(-3 if delta > 0 else 3)
+        return True
+
+    def on_key(self, keysym):
+        step = {"Up": -1, "Down": 1, "Prior": -self.visible_rows(), "Next": self.visible_rows()}.get(keysym)
+        if keysym == "Home":
+            step = -self.scroll
+        elif keysym == "End":
+            step = self.max_scroll()
+        if step is None:
+            return False
+        self.scroll_by(step)
+        return True
+
+    def draw(self, img, th, box, now):
+        S = th.S
+        x0, y0, x1, y1 = box
+        T.rrect(img, box, S(14), fill=T.CARD)
+        lines = self.lines(th)
+        lh = self.SIZE * self.LINE
+        rows = self.visible_rows()
+        top = y0 + S(self.PAD)
+        for i, (s, weight, ind) in enumerate(lines[self.scroll:self.scroll + rows]):
+            if s:
+                T.text(img, (x0 + S(self.PAD + ind), top + S(lh * i + lh / 2)), s, th.font(weight, self.SIZE),
+                       T.TEXT, "lm")
+        if len(lines) > rows:                                   # scrollbar
+            track = (x1 - S(10), y0 + S(10), x1 - S(6), y1 - S(10))
+            T.rrect(img, track, S(2), fill=T.SIDE)
+            th_h = max(S(18), (track[3] - track[1]) * rows / len(lines))
+            t = self.scroll / max(1, len(lines) - rows)
+            ty = track[1] + (track[3] - track[1] - th_h) * t
+            T.rrect(img, (track[0], ty, track[2], ty + th_h), S(2), fill=T.mix(T.LINE, T.MUTED, .35))

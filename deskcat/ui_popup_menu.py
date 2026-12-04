@@ -23,9 +23,9 @@ SHADOW_M = 18                       # logical margin around the menu box for the
 
 
 class MenuItem:
-    def __init__(self, label="", action=None, *, kind="item", checked=None, enabled=True, icon=None):
+    def __init__(self, label="", action=None, *, kind="item", checked=None, enabled=True, icon=None, accent=False):
         self.label, self.action, self.kind = label, action, kind
-        self.checked, self.enabled, self.icon = checked, enabled, icon
+        self.checked, self.enabled, self.icon, self.accent = checked, enabled, icon, accent
 
     @property
     def selectable(self):
@@ -45,9 +45,16 @@ def app_menu_items(ctl, open_settings=None, *, header_icon=None):
     # without a tray icon there is no "Show cat" later, so the app makes Hide a 1-hour hide (QA F2)
     hide_label = "Hide cat" if getattr(ctl, "has_tray", lambda: True)() else "Hide cat for 1 hour"
     open_settings = open_settings or ctl.open_settings
+    info = getattr(ctl, "update_info", dict)() or {}
+    update = []
+    if info.get("state") == "available":
+        latest = str(info.get("latest") or "").lstrip("vV")
+        update = [MenuItem(f"Update available — v{latest}" if latest else "Update available",
+                           lambda: ctl.open_settings(page="updates"), accent=True)]
     return [
         MenuItem("Desk Cat", kind="header", icon=header_icon),
         SEP(),
+    ] + update + [
         MenuItem("Open settings…", open_settings),
         MenuItem("Show cat", ctl.unhide) if hidden else MenuItem(hide_label, lambda: ctl.hide_for(None)),
         MenuItem("Pause reactions", lambda: ctl.set_paused(not ctl.is_paused()), checked=bool(ctl.is_paused())),
@@ -130,8 +137,10 @@ def render(items, theme, hover=None):
         hot = i == hover and it.selectable
         if hot:
             T.rrect(img, (rx0, ry0, rx1, ry1), S(10), fill=T.ACCENT_SOFT)
-        fg = T.ACCENT_TEXT if hot else (T.TEXT if it.enabled else T.MUTED)
-        T.text(img, (rx0 + S(12), cy), it.label, theme.font(600, 14), fg, "lm")
+        fg = T.ACCENT_TEXT if (hot or it.accent) else (T.TEXT if it.enabled else T.MUTED)
+        T.text(img, (rx0 + S(12), cy), it.label, theme.font(700 if it.accent else 600, 14), fg, "lm")
+        if it.accent:                                       # orange dot, like the sidebar badge
+            T.circle(img, rx1 - S(20), cy, S(4), T.ACCENT)
         if it.checked:
             cx = rx1 - S(20)
             T.stroke(img, [(cx - S(5), cy), (cx - S(1.5), cy + S(3.5)), (cx + S(5), cy - S(4))],

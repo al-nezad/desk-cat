@@ -30,6 +30,8 @@ class FakeController:
         self.hidden = False
         self.save_ok = True
         self.tray = True
+        self.update = dict(state="none", current="1.1.0", latest=None, notes="", size=0, progress=0.0, error=None,
+                           checked_at=None, supported=True, auto=True)
 
     def _log(self, *a):
         self.calls.append(a)
@@ -44,10 +46,13 @@ class FakeController:
     def set_settings(self, **changes):
         self._log("set_settings", changes)
         self.cfg.update(changes)
+        if "update_check" in changes:
+            self.update["auto"] = bool(changes["update_check"])
         self._notify()
 
-    def subscribe(self, fn):                      # contract: returns None (the window copes with that)
+    def subscribe(self, fn):                      # contract: returns an unsubscribe callable
         self.subs.append(fn)
+        return lambda: self.subs.remove(fn) if fn in self.subs else None
 
     def startup_enabled(self):
         return self.startup
@@ -89,8 +94,22 @@ class FakeController:
     def last_save_ok(self):
         return self.save_ok
 
-    def open_settings(self):
-        self._log("open_settings")
+    def open_settings(self, page=None):
+        self._log("open_settings", page) if page else self._log("open_settings")
+
+    def update_info(self):
+        return dict(self.update)
+
+    def set_update(self, **changes):
+        """Test helper: change the update state and notify, like the app's updater does."""
+        self.update.update(changes)
+        self._notify()
+
+    def check_updates_now(self):
+        self._log("check_updates_now")
+
+    def install_update(self):
+        self._log("install_update")
 
     def call_soon(self, fn):
         fn()

@@ -31,7 +31,10 @@ with a transparent background, and reacts to the user's real input:
 ## Run
 - Source: `pythonw desk_cat.pyw` (or `Start Desk Cat.bat`); `python desk_cat.pyw` shows errors.
   Needs Windows 10/11, Python 3.13, `pillow` (13.0.0). Only `ctypes` for Win32 — no pywin32/pynput/numpy.
-- Release: `DeskCat-<version>-windows-x64.exe` from GitHub releases (unsigned → SmartScreen warns once).
+- Release: `DeskCat-Setup.exe` (Inno Setup, `packaging/installer.iss`: per-user install to
+  `%LOCALAPPDATA%\Programs\Desk Cat`, Start menu entry, optional desktop/startup shortcuts, uninstaller) or the
+  portable `DeskCat-<version>-windows-x64.exe`. The README's download button links to
+  `releases/latest/download/DeskCat-Setup.exe`, so the installer name must stay constant. Unsigned → SmartScreen warns once.
 - Tests: `python tests/run_all.py` (stdlib unittest; headless: no visible window, no input injection,
   settings isolated in a temp APPDATA). CI runs the same suite before every build.
 
@@ -74,8 +77,9 @@ hidden_until, input_backend (`poll` default | `raw`), first_run, schema.
 ## Build and release
 - `VERSION` holds `MAJOR.MINOR` (`1.1`); every push to `main` publishes `v<MAJOR.MINOR>.<n>` (n = last tag
   in the series + 1). CI: compile check, `tests/run_all.py`, stamps `deskcat/_version.py`, PyInstaller
-  (`--add-data assets`), smoke test (cat window must reach full size; prints the exe manifest / DPI
-  awareness), then the release. Only the release job has a write token.
+  (`--add-data assets`, `--icon assets/desk_cat.ico`), smoke test (cat window must reach full size; prints the
+  exe manifest / DPI awareness), Inno Setup installer + `packaging/test_installer.py` (silent install, check
+  shortcuts and the Apps entry, silent uninstall), then the release. Only the release job has a write token.
 - macOS `.dmg` / Linux `.deb` are built but do not run (Windows-only APIs).
 
 ## Measured (2026-12-04, this PC, Normal size; see the dev benchmark record for method)

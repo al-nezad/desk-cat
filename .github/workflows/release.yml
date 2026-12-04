@@ -63,15 +63,25 @@ jobs:
       - name: Build exe
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed --name DeskCat
-          --add-data "assets;assets" --exclude-module numpy desk_cat.pyw
+          --icon assets\desk_cat.ico --add-data "assets;assets" --exclude-module numpy desk_cat.pyw
       - name: Smoke test (cat window must appear)
         run: python packaging/smoke_test_windows.py "$PWD\dist\DeskCat.exe"
+      - name: Build installer (Inno Setup)
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc /Qp "/DAppVersion=$env:VERSION" "/DSourceExe=$PWD\dist\DeskCat.exe" "/DOutputDir=$PWD\dist" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Test installer (silent install, check, uninstall)
+        run: python packaging/test_installer.py "$PWD\dist\DeskCat-Setup.exe"
       - name: Rename
         run: Move-Item dist\DeskCat.exe "dist\DeskCat-$env:VERSION-windows-x64.exe"
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: dist/DeskCat-*-windows-x64.exe
+          path: |
+            dist/DeskCat-Setup.exe
+            dist/DeskCat-*-windows-x64.exe
           if-no-files-found: error
 
   macos:
@@ -153,8 +163,11 @@ jobs:
         run: |
           ls -l assets
           cat > notes.md <<'EOF'
-          **Windows:** download the `.exe` and run it. It is not code-signed, so Windows SmartScreen
-          may warn the first time ("More info" → "Run anyway").
+          **Windows: download `DeskCat-Setup.exe` and run it.** It installs Desk Cat for your user (no
+          admin needed), adds it to the Start menu so Windows search finds it, and can be removed in
+          Settings → Apps. Prefer no install? `DeskCat-<version>-windows-x64.exe` runs as-is.
+          Neither is code-signed yet, so Windows SmartScreen may warn the first time
+          ("More info" → "Run anyway").
 
           **macOS (.dmg) and Linux (.deb): experimental, not working yet.** Desk Cat currently uses
           Windows-only APIs. These packages build and install, but the app exits on launch until it

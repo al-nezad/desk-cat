@@ -1,0 +1,68 @@
+; Desk Cat installer (Inno Setup 6). Built by CI: ISCC /DAppVersion=1.1.1 /DSourceExe=...\DeskCat.exe packaging\installer.iss
+; Per-user install (no admin): %LOCALAPPDATA%\Programs\Desk Cat, Start menu entry (so Windows search finds it),
+; optional desktop icon and "Start with Windows", and an entry in Settings > Apps with an uninstaller.
+
+#ifndef AppVersion
+  #define AppVersion "0.0.0"
+#endif
+#ifndef SourceExe
+  #define SourceExe "..\dist\DeskCat.exe"
+#endif
+#ifndef OutputDir
+  #define OutputDir "..\dist"
+#endif
+
+[Setup]
+; AppId must never change: Windows uses it to recognise upgrades and the uninstaller.
+AppId={{6F1C2B7A-4D3E-4E8B-9C1A-DE5CA7A11CE1}
+AppName=Desk Cat
+AppVersion={#AppVersion}
+AppVerName=Desk Cat {#AppVersion}
+AppPublisher=al-nezad
+AppPublisherURL=https://github.com/al-nezad/desk-cat
+AppSupportURL=https://github.com/al-nezad/desk-cat/issues
+AppUpdatesURL=https://github.com/al-nezad/desk-cat/releases
+DefaultDirName={autopf}\Desk Cat
+DefaultGroupName=Desk Cat
+DisableProgramGroupPage=yes
+DisableDirPage=auto
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+OutputDir={#OutputDir}
+OutputBaseFilename=DeskCat-Setup
+SetupIconFile=..\assets\desk_cat.ico
+UninstallDisplayIcon={app}\DeskCat.exe
+UninstallDisplayName=Desk Cat
+WizardStyle=modern
+Compression=lzma2/max
+SolidCompression=yes
+; The running cat holds this mutex: setup and uninstall ask the user to quit it first.
+AppMutex=DeskCat.SingleInstance
+CloseApplications=no
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=Desk Cat
+VersionInfoDescription=Desk Cat installer
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+Name: "startup"; Description: "Start Desk Cat when I sign in to Windows"; GroupDescription: "Startup:"; Flags: unchecked
+
+[Files]
+Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "DeskCat.exe"; Flags: ignoreversion
+
+[Icons]
+Name: "{autoprograms}\Desk Cat"; Filename: "{app}\DeskCat.exe"; WorkingDir: "{app}"; Comment: "A cat that types along with your keyboard"
+Name: "{autodesktop}\Desk Cat"; Filename: "{app}\DeskCat.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+; Same shortcut name the app's own "Start with Windows" switch uses, so the two stay in sync.
+Name: "{userstartup}\Desk Cat"; Filename: "{app}\DeskCat.exe"; WorkingDir: "{app}"; Tasks: startup
+
+[Run]
+Filename: "{app}\DeskCat.exe"; Description: "Start Desk Cat now"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+; The app may have created this itself (Settings > Start with Windows).
+Type: files; Name: "{userstartup}\Desk Cat.lnk"
+; Settings in %APPDATA%\DeskCat are kept on purpose (a reinstall keeps your cat's coat and position).

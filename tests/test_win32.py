@@ -21,9 +21,10 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ["APPDATA"] = tempfile.mkdtemp(prefix="deskcat_w32test_env_")      # before any app import
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
-from deskcat import win32  # noqa: E402
+from deskcat import paths, startup, win32  # noqa: E402
 
 X64 = ctypes.sizeof(ctypes.c_void_p) == 8
+TMP_MISSING = os.path.join(tempfile.gettempdir(), "deskcat_no_such_dir_%d" % os.getpid())
 
 
 def wait_for(pred, timeout=2.0):
@@ -80,7 +81,9 @@ class FakeShell:
     def Shell_NotifyIconW(self, op, pnid):
         nid = pnid._obj
         self.calls.append(dict(op=op, cb=nid.cbSize, hwnd=nid.hWnd, uid=nid.uID, flags=nid.uFlags,
-                               msg=nid.uCallbackMessage, icon=nid.hIcon, tip=nid.szTip, ver=nid.uVersion))
+                               msg=nid.uCallbackMessage, icon=nid.hIcon, tip=nid.szTip, ver=nid.uVersion,
+                               info_title=nid.szInfoTitle, info=nid.szInfo, info_flags=nid.dwInfoFlags,
+                               balloon_icon=nid.hBalloonIcon))
         return self.result
 
     def ops(self):
@@ -522,6 +525,58 @@ class TestTrayHost(unittest.TestCase):
             tray.stop()
         self.assertEqual(tray.notifications, (False, False))
 
+    def test_notify_with_large_icon(self):
+        tray, rec = self.start_tray()
+        try:
+            self.assertTrue(tray.notify("Desk Cat 1.1 is ready", "Click to install", icon_image(64, 255, 90)))
+            self.assertTrue(wait_for(lambda: self.shell.calls[-1]["flags"] == win32.NIF_INFO))
+            c = self.shell.calls[-1]
+            self.assertEqual((c["op"], c["info_title"], c["info"]),
+                             (win32.NIM_MODIFY, "Desk Cat 1.1 is ready", "Click to install"))
+            self.assertEqual(c["info_flags"], win32.NIIF_USER | win32.NIIF_LARGE_ICON | win32.NIIF_RESPECT_QUIET_TIME)
+            self.assertTrue(c["balloon_icon"])
+            self.assertEqual(c["icon"], tray._hicon)                               # tray icon unchanged
+        finally:
+            tray.stop()
+        self.assertIsNone(tray._balloon_icon)                                    # destroyed with the host
+
+    def test_notify_without_icon_and_truncation(self):
+        tray, rec = self.start_tray()
+        try:
+            self.assertTrue(tray.notify("T" * 100, "x" * 400))
+            self.assertTrue(wait_for(lambda: self.shell.calls[-1]["flags"] == win32.NIF_INFO))
+            c = self.shell.calls[-1]
+            self.assertEqual(c["info_flags"], win32.NIIF_INFO | win32.NIIF_RESPECT_QUIET_TIME)
+            self.assertFalse(c["balloon_icon"])
+            self.assertEqual((len(c["info_title"]), len(c["info"])), (63, 255))
+        finally:
+            tray.stop()
+        self.assertFalse(tray.notify("after stop", "no host"))
+
+    def test_notify_needs_the_icon_in_the_tray(self):
+        self.shell.result = False                                                 # shell not ready: icon not added
+        tray, rec = self.start_tray()
+        try:
+            n = len(self.shell.calls)
+            self.assertFalse(tray.notify("t", "x"))
+            time.sleep(0.05)
+            self.assertEqual(len(self.shell.calls), n)
+        finally:
+            tray.stop()
+
+    def test_balloon_click_event_and_timeout_ignored(self):
+        tray, rec = self.start_tray()
+        try:
+            for ev in (win32.NIN_BALLOONSHOW, win32.NIN_BALLOONTIMEOUT, win32.NIN_BALLOONHIDE,
+                       win32.NIN_BALLOONUSERCLICK):
+                tray.post(win32.WM_APP_TRAY, 0, (1 << 16) | ev)
+            self.assertTrue(wait_for(lambda: any(e.kind == "balloon_click" for e in queued(tray))))
+            time.sleep(0.05)
+            tray.pump()
+            self.assertEqual([e.kind for e in own(rec.events)], ["tray", "balloon_click"])
+        finally:
+            tray.stop()
+
     def test_taskbar_created_readds(self):
         tray, rec = self.start_tray()
         try:
@@ -698,6 +753,48 @@ class TestUiHelpers(unittest.TestCase):
                   "dwmapi", "shcore"):
             self.assertTrue(hasattr(win32, n), n)
         self.assertEqual((win32.SW_MINIMIZE, win32.DWMWA_WINDOW_CORNER_PREFERENCE, win32.DWMWCP_ROUND), (6, 33, 2))
+
+
+class TestWindowAppId(unittest.TestCase):
+    """Per-window taskbar identity, on a hidden (never shown) host window."""
+
+    def setUp(self):
+        self.host = win32.DisplayWatcher(lambda e: None, lambda: None, class_name="DeskCat.TestAppId")
+        self.assertTrue(self.host.start())
+        self.addCleanup(self.host.stop)
+        self.ico = paths.resource_path(os.path.join("assets", "desk_cat.ico"))
+
+    def test_round_trip(self):
+        h = self.host.hwnd
+        self.assertEqual(win32.window_app_props(h), dict(id=None, relaunch_command=None, icon=None, display_name=None))
+        cmd = startup.relaunch_command()
+        self.assertTrue(win32.set_window_app_id(h, icon_path=self.ico, relaunch_command=cmd))
+        props = win32.window_app_props(h)
+        self.assertEqual(props, dict(id=win32.APP_USER_MODEL_ID, relaunch_command=cmd,
+                                     icon=os.path.abspath(self.ico) + ",0", display_name="Desk Cat"))
+        big, small = win32._window_icons[h]
+        self.assertEqual(win32._user32x.SendMessageW(h, win32.WM_GETICON, win32.ICON_BIG, 0), big)
+        self.assertEqual(win32._user32x.SendMessageW(h, win32.WM_GETICON, win32.ICON_SMALL, 0), small)
+        self.assertTrue(win32.set_window_app_id(h, "al-nezad.DeskCat.Other", icon_path=self.ico))   # replace
+        self.assertEqual(win32.window_app_props(h)["id"], "al-nezad.DeskCat.Other")
+        self.assertNotEqual(win32._window_icons[h], (big, small))
+        self.assertTrue(win32.clear_window_app_id(h))
+        self.assertEqual(win32.window_app_props(h), dict(id=None, relaunch_command=None, icon=None, display_name=None))
+
+    def test_minimal_and_failures(self):
+        h = self.host.hwnd
+        self.assertTrue(win32.set_window_app_id(h, display_name=None))            # AUMID only, no icon
+        self.assertEqual(win32.window_app_props(h)["id"], win32.APP_USER_MODEL_ID)
+        self.assertIsNone(win32.window_app_props(h)["icon"])
+        self.assertFalse(win32.set_window_icon(h, os.path.join(TMP_MISSING, "nope.ico")))
+        self.assertFalse(win32.set_window_app_id(None))                           # no window: False, no raise
+        self.assertIsNone(win32.window_app_props(None))
+        win32.clear_window_app_id(h)
+
+    @unittest.skipUnless(X64, "sizes are for 64-bit Python")
+    def test_struct_sizes(self):
+        self.assertEqual(ctypes.sizeof(win32.PROPVARIANT), 24)
+        self.assertEqual(ctypes.sizeof(win32.PROPERTYKEY), 20)
 
 
 class TestSingleInstance(unittest.TestCase):

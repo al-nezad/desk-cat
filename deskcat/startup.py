@@ -77,6 +77,12 @@ def shortcut_spec(entry=None, frozen=None, executable=None):
     return (pyw if os.path.exists(pyw) else exe), '"%s"' % entry, os.path.dirname(entry)
 
 
+def relaunch_command(entry=None, frozen=None, executable=None):
+    """Command line that starts this program, e.g. for win32.set_window_app_id(relaunch_command=...)."""
+    tgt, arg, _ = shortcut_spec(entry, frozen, executable)
+    return ('"%s" %s' % (tgt, arg)).strip()
+
+
 def is_enabled(lnk=None):
     return os.path.exists(lnk or STARTUP_LNK)
 

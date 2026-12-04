@@ -19,6 +19,7 @@ the bench tools also use. Call through the module attribute (`win32.user32.X`) s
 import collections
 import ctypes
 import ctypes.wintypes as wt
+import os
 import sys
 import threading
 import time
@@ -184,6 +185,11 @@ _decl(shell32, "Shell_NotifyIconW", wt.BOOL, wt.DWORD, ctypes.POINTER(NOTIFYICON
 _decl(shell32, "SetCurrentProcessExplicitAppUserModelID", ctypes.c_long, wt.LPCWSTR)
 _decl(shell32, "SHGetKnownFolderPath", ctypes.c_long, ctypes.POINTER(GUID), wt.DWORD, VP, ctypes.POINTER(VP))
 _decl(ole32, "CoTaskMemFree", None, VP)
+_decl(ole32, "CoInitializeEx", ctypes.c_long, VP, wt.DWORD)
+_decl(ole32, "CoUninitialize", None)
+_decl(shell32, "SHGetPropertyStoreForWindow", ctypes.c_long, wt.HWND, ctypes.POINTER(GUID), ctypes.POINTER(VP))
+_decl(_user32x, "LoadImageW", VP, VP, wt.LPCWSTR, wt.UINT, ctypes.c_int, ctypes.c_int, wt.UINT)
+_decl(_user32x, "SendMessageW", LRESULT, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
 # session lock / display power notifications for the host window
 _decl(_user32x, "RegisterPowerSettingNotification", VP, VP, ctypes.POINTER(GUID), wt.DWORD)
 _decl(_user32x, "UnregisterPowerSettingNotification", wt.BOOL, VP)
@@ -227,10 +233,19 @@ NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETVERSION = 0, 1, 2, 4
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_SHOWTIP = 0x1, 0x2, 0x4, 0x80
 NOTIFYICON_VERSION_4 = 4
 NIN_SELECT, NIN_KEYSELECT = 0x400, 0x401
+NIN_BALLOONSHOW, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK = 0x402, 0x403, 0x404, 0x405
+NIF_INFO = 0x10
+NIIF_INFO, NIIF_USER, NIIF_LARGE_ICON, NIIF_RESPECT_QUIET_TIME = 0x1, 0x4, 0x20, 0x80
+SM_CXICON = 11
+WM_SETICON, WM_GETICON, ICON_SMALL, ICON_BIG = 0x0080, 0x007F, 0, 1
+IMAGE_ICON, LR_LOADFROMFILE = 1, 0x10
+VT_EMPTY, VT_LPWSTR = 0, 31
+COINIT_APARTMENTTHREADED = 0x2
 WM_APP_TRAY = WM_APP + 1               # tray callback message
 WM_APP_ACTIVATE = WM_APP + 2           # posted by a second instance (signal_running_instance)
 WM_APP_SET_ICON = WM_APP + 3           # wParam = new HICON (ownership passes to the host thread)
 WM_APP_SET_TIP = WM_APP + 4
+WM_APP_NOTIFY = WM_APP + 5             # wParam = balloon HICON or 0 (ownership passes to the host thread)
 HOST_CLASS = "DeskCat.Host"            # display watcher without a tray icon
 TRAY_CLASS = "DeskCat.TrayHost"
 RETRY_TIMER = 1                        # NIM_ADD retry while the shell is not ready (autostart)
@@ -323,6 +338,142 @@ def set_app_user_model_id(app_id=APP_USER_MODEL_ID):
         return shell32.SetCurrentProcessExplicitAppUserModelID(app_id) == 0
     except (AttributeError, OSError):
         return False
+
+
+class PROPERTYKEY(ctypes.Structure):
+    _fields_ = [("fmtid", GUID), ("pid", wt.DWORD)]
+
+
+class PROPVARIANT(ctypes.Structure):                # only the VT_EMPTY / VT_LPWSTR shapes are used (24 bytes on x64)
+    _fields_ = [("vt", ctypes.c_ushort), ("wReserved1", ctypes.c_ushort), ("wReserved2", ctypes.c_ushort),
+                ("wReserved3", ctypes.c_ushort), ("pwszVal", VP), ("_pad", VP)]
+
+
+_decl(ole32, "PropVariantClear", ctypes.c_long, ctypes.POINTER(PROPVARIANT))
+_AUMID_FMTID = "{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"
+PKEY_AppUserModel_RelaunchCommand = PROPERTYKEY(guid(_AUMID_FMTID), 2)
+PKEY_AppUserModel_RelaunchIconResource = PROPERTYKEY(guid(_AUMID_FMTID), 3)
+PKEY_AppUserModel_RelaunchDisplayNameResource = PROPERTYKEY(guid(_AUMID_FMTID), 4)
+PKEY_AppUserModel_ID = PROPERTYKEY(guid(_AUMID_FMTID), 5)
+IID_IPropertyStore = guid("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}")
+_APP_PKEYS = (("id", PKEY_AppUserModel_ID), ("relaunch_command", PKEY_AppUserModel_RelaunchCommand),
+              ("icon", PKEY_AppUserModel_RelaunchIconResource),
+              ("display_name", PKEY_AppUserModel_RelaunchDisplayNameResource))
+# IPropertyStore vtable: IUnknown 0-2, GetCount 3, GetAt 4, GetValue 5, SetValue 6, Commit 7
+_RELEASE, _GETVALUE, _SETVALUE, _COMMIT = 2, 5, 6, 7
+_window_icons = {}                                   # hwnd -> (big, small) HICONs we set (freed when replaced)
+
+
+def _com(obj, index, *argtypes):
+    """Method `index` of the COM object `obj` (an interface pointer as int), as a callable taking obj first."""
+    vtbl = ctypes.cast(VP(obj), ctypes.POINTER(ctypes.POINTER(VP))).contents
+    return ctypes.WINFUNCTYPE(ctypes.c_long, VP, *argtypes)(vtbl[index])
+
+
+def _with_window_store(hwnd, work):
+    """Run work(store) with the window's IPropertyStore; returns work's result, or None if unavailable."""
+    hr_init = ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+    store = VP()
+    try:
+        if shell32.SHGetPropertyStoreForWindow(hwnd, ctypes.byref(IID_IPropertyStore), ctypes.byref(store)) != 0 \
+                or not store.value:
+            return None
+        try:
+            return work(store.value)
+        finally:
+            _com(store.value, _RELEASE)(store.value)
+    except OSError:
+        return None
+    finally:
+        if hr_init in (0, 1):                          # S_OK / S_FALSE: balance it (RPC_E_CHANGED_MODE: not ours)
+            ole32.CoUninitialize()
+
+
+def _set_props(store, values):
+    """values: [(PROPERTYKEY, str | None)]; None writes VT_EMPTY (removes it). True if every write + Commit
+    succeeded."""
+    setv = _com(store, _SETVALUE, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT))
+    ok = True
+    for key, value in values:
+        pv = PROPVARIANT()
+        buf = None
+        if value is not None:
+            buf = ctypes.create_unicode_buffer(value)
+            pv.vt, pv.pwszVal = VT_LPWSTR, ctypes.addressof(buf)      # SetValue copies the string
+        ok = setv(store, ctypes.byref(key), ctypes.byref(pv)) == 0 and ok
+    return _com(store, _COMMIT)(store) == 0 and ok
+
+
+def window_app_props(hwnd):
+    """{'id', 'relaunch_command', 'icon', 'display_name'} as stored on the window (None when unset), or None."""
+    def read(store):
+        getv = _com(store, _GETVALUE, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT))
+        out = {}
+        for name, key in _APP_PKEYS:
+            pv = PROPVARIANT()
+            if getv(store, ctypes.byref(key), ctypes.byref(pv)) == 0 and pv.vt == VT_LPWSTR and pv.pwszVal:
+                out[name] = ctypes.wstring_at(pv.pwszVal)
+            else:
+                out[name] = None
+            ole32.PropVariantClear(ctypes.byref(pv))
+        return out
+    return _with_window_store(hwnd, read)
+
+
+def set_window_icon(hwnd, icon_path):
+    """WM_SETICON ICON_BIG and ICON_SMALL from an .ico file, sized for the window's DPI. True if both loaded.
+    The HICONs stay alive while the window may use them (replaced ones are destroyed)."""
+    dpi = dpi_of(hwnd)
+
+    def size(metric):
+        if hasattr(_user32x, "GetSystemMetricsForDpi"):
+            return _user32x.GetSystemMetricsForDpi(metric, dpi)
+        return user32.GetSystemMetrics(metric)
+
+    big = _user32x.LoadImageW(None, icon_path, IMAGE_ICON, size(SM_CXICON), size(SM_CXICON), LR_LOADFROMFILE)
+    small = _user32x.LoadImageW(None, icon_path, IMAGE_ICON, size(SM_CXSMICON), size(SM_CXSMICON), LR_LOADFROMFILE)
+    if not big or not small:
+        for h in (big, small):
+            if h:
+                _user32x.DestroyIcon(h)
+        return False
+    _user32x.SendMessageW(hwnd, WM_SETICON, ICON_BIG, big)
+    _user32x.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, small)
+    for h in _window_icons.pop(hwnd, ()):
+        if h not in (big, small):
+            _user32x.DestroyIcon(h)
+    _window_icons[hwnd] = (big, small)
+    return True
+
+
+def set_window_app_id(hwnd, app_id=APP_USER_MODEL_ID, icon_path=None, display_name="Desk Cat",
+                      relaunch_command=None):
+    """Give ONE window its own taskbar identity (Tk thread; call after the window exists, before or after map).
+
+    Under Microsoft Store Python the process has package identity (AUMID
+    "PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0!PythonW"), so its windows group under the package and show
+    the Python logo. A per-window System.AppUserModel.ID (SHGetPropertyStoreForWindow) separates the window.
+    The relaunch icon/name are what a pinned button would use; Windows only honours them together with a
+    RelaunchCommand (startup.relaunch_command()). With icon_path, WM_SETICON big/small is also sent from that .ico.
+    True if the AppUserModel properties were written and committed. Call clear_window_app_id before the window
+    is destroyed (documented requirement for these window properties)."""
+    icon_path = os.path.abspath(icon_path) if icon_path else None
+    values = [(PKEY_AppUserModel_ID, app_id)]
+    if relaunch_command:
+        values.append((PKEY_AppUserModel_RelaunchCommand, relaunch_command))
+    if icon_path:
+        values.append((PKEY_AppUserModel_RelaunchIconResource, "%s,0" % icon_path))
+    if display_name:
+        values.append((PKEY_AppUserModel_RelaunchDisplayNameResource, display_name))
+    ok = bool(_with_window_store(hwnd, lambda store: _set_props(store, values)))
+    if icon_path:
+        set_window_icon(hwnd, icon_path)
+    return ok
+
+
+def clear_window_app_id(hwnd):
+    """Remove the AppUserModel properties set by set_window_app_id (before the window is destroyed)."""
+    return bool(_with_window_store(hwnd, lambda store: _set_props(store, [(k, None) for _, k in _APP_PKEYS])))
 
 
 def acquire_single_instance(name="DeskCat.SingleInstance"):
@@ -599,7 +750,7 @@ HostEvent = collections.namedtuple("HostEvent", "kind x y")
 # "workarea" (taskbar moved/resized), "theme" (light/dark changed), "endsession", "tray" (x = 1 shown, 0 gone),
 # "lock" / "unlock" (this session's workstation locked / unlocked),
 # "display_off" / "display_on" (console display turned off / on; dimmed counts as on; the current state is sent
-# once right after the host starts).
+# once right after the host starts), "balloon_click" (the user clicked a TrayHost.notify notification).
 # State-like kinds are coalesced by GROUP: at most one pending event per group, the latest one. So a burst can
 # never fill the 64-entry queue and evict select/menu/activate/endsession, and a lock followed by an unlock
 # before the Tk thread pumps leaves just "unlock" (the current state).
@@ -866,6 +1017,8 @@ class TrayHost(HostWindow):
         self._nid_lock = threading.Lock()
         self._taskbar_msg = 0
         self._last_select = -1.0
+        self._info = None                              # (title, text, NIIF flags) for the next WM_APP_NOTIFY
+        self._balloon_icon = None
         self.visible = False                           # icon currently in the notification area
 
     # ---- Tk thread
@@ -895,8 +1048,32 @@ class TrayHost(HostWindow):
         self._tip = tip                                # str assignment is atomic; read on the host thread
         return self.post(WM_APP_SET_TIP)
 
+    def notify(self, title, text, icon_img=None):
+        """Tk thread. Show a notification from the tray icon (a toast on Windows 10/11). False if the icon is not
+        in the tray or the host is gone. With icon_img: NIIF_USER + NIIF_LARGE_ICON (resized to SM_CXICON),
+        else NIIF_INFO. NIIF_RESPECT_QUIET_TIME is always set; Windows decides whether it is shown (quiet
+        hours, Focus Assist / Do not disturb, the user's notification settings). A click on it gives a
+        "balloon_click" event; timeouts and dismissals give no event."""
+        if not self.visible:
+            return False
+        h = 0
+        if icon_img is not None:
+            try:
+                side = user32.GetSystemMetrics(SM_CXICON)
+                img = icon_img if icon_img.size == (side, side) else icon_img.resize((side, side))
+                h = hicon_from_image(img)
+            except (OSError, ValueError, AttributeError):
+                h = 0
+        flags = (NIIF_USER | NIIF_LARGE_ICON if h else NIIF_INFO) | NIIF_RESPECT_QUIET_TIME
+        self._info = (str(title)[:63], str(text)[:255], flags)       # tuple assignment is atomic
+        if not self.post(WM_APP_NOTIFY, h):
+            if h:
+                _user32x.DestroyIcon(h)
+            return False
+        return True
+
     # ---- host thread
-    def _nim(self, op, flags=0):
+    def _nim(self, op, flags=0, info=None):
         nid = NOTIFYICONDATAW()
         nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
         nid.hWnd, nid.uID, nid.uFlags = self.hwnd, self.uid, flags
@@ -904,6 +1081,9 @@ class TrayHost(HostWindow):
         nid.hIcon = self._hicon
         nid.szTip = self._tip[:127]
         nid.uVersion = NOTIFYICON_VERSION_4
+        if info is not None:
+            nid.szInfoTitle, nid.szInfo, nid.dwInfoFlags = info[0], info[1], info[2]
+            nid.hBalloonIcon = self._balloon_icon
         with self._nid_lock:
             return bool(shell32.Shell_NotifyIconW(op, ctypes.byref(nid)))
 
@@ -935,7 +1115,9 @@ class TrayHost(HostWindow):
                 self._last_select = now
             elif ev == WM_CONTEXTMENU:
                 self._emit("menu", x, y)
-            return 0
+            elif ev == NIN_BALLOONUSERCLICK:
+                self._emit("balloon_click")
+            return 0                                   # NIN_BALLOONTIMEOUT / HIDE / SHOW: no event
         if self._taskbar_msg and msg == self._taskbar_msg:                  # Explorer restarted
             self.visible = False
             self._add()
@@ -957,6 +1139,14 @@ class TrayHost(HostWindow):
             if self.visible:
                 self._nim(NIM_MODIFY, NIF_TIP | NIF_SHOWTIP)
             return 0
+        if msg == WM_APP_NOTIFY:
+            old, self._balloon_icon = self._balloon_icon, (wparam or None)
+            info = self._info
+            if self.visible and info:
+                self._nim(NIM_MODIFY, NIF_INFO, info)
+            if old and old != wparam:
+                _user32x.DestroyIcon(old)
+            return 0
         return super()._handle(msg, wparam, lparam)
 
     def _on_destroy(self):
@@ -974,6 +1164,8 @@ class TrayHost(HostWindow):
         self._remove()
 
     def _destroy_icon(self):
-        h, self._hicon = self._hicon, None
-        if h:
-            _user32x.DestroyIcon(h)
+        for attr in ("_hicon", "_balloon_icon"):
+            h = getattr(self, attr)
+            setattr(self, attr, None)
+            if h:
+                _user32x.DestroyIcon(h)

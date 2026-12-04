@@ -155,6 +155,9 @@ class UpdatesPageTests(unittest.TestCase):
         self.assertFalse(self.w.upd_btn.visible)
         self.assertTrue(self.w.upd_source.visible and self.w.upd_notes.visible)
 
+    def test_wheel_is_bound_on_the_canvas(self):
+        self.assertTrue(self.w.canvas.bind("<MouseWheel>"))
+
     def test_auto_toggle(self):
         self.assertTrue(self.w.upd_auto.value)
         self.click(self.w.upd_auto)

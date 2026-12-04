@@ -308,6 +308,7 @@ class SettingsWindow:
         c.bind("<ButtonPress-1>", lambda e: (c.focus_set(), h.pointer_down(e.x, e.y, e.x_root, e.y_root)))
         c.bind("<ButtonRelease-1>", lambda e: h.pointer_up(e.x, e.y, e.x_root, e.y_root))
         c.bind("<Leave>", lambda e: h.pointer_leave())
+        c.bind("<MouseWheel>", lambda e: h.wheel(e.x, e.y, e.delta))     # scrolls the release notes
         c.bind("<Key>", self._key)
         c.bind("<Tab>", self._key)
         c.bind("<Shift-Tab>", self._key)

@@ -61,6 +61,15 @@ Name: "{userstartup}\Desk Cat"; Filename: "{app}\DeskCat.exe"; WorkingDir: "{app
 
 [Run]
 Filename: "{app}\DeskCat.exe"; Description: "Start Desk Cat now"; Flags: nowait postinstall skipifsilent
+; In-app update (silent install started by the running cat, which then quits): restart the cat afterwards.
+; Pass /NORELAUNCH to skip this (CI's install test does).
+Filename: "{app}\DeskCat.exe"; Flags: nowait; Check: WizardSilent and not NoRelaunch
+
+[Code]
+function NoRelaunch: Boolean;
+begin
+  Result := Pos('/NORELAUNCH', UpperCase(GetCmdTail)) > 0;
+end;
 
 [UninstallDelete]
 ; The app may have created this itself (Settings > Start with Windows).

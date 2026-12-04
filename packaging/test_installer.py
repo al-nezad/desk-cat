@@ -42,7 +42,7 @@ def main(setup):
     problems = []
     log = os.path.join(os.environ.get("TEMP", "."), "deskcat_setup.log")
     rc = subprocess.run([setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER",
-                         "/TASKS=startup", "/LOG=" + log], timeout=300).returncode
+                         "/TASKS=startup", "/NORELAUNCH", "/LOG=" + log], timeout=300).returncode
     print("setup exit code:", rc)
     if rc != 0:
         problems.append("setup returned %d" % rc)

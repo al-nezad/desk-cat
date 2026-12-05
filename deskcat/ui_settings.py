@@ -23,8 +23,8 @@ from . import ui_widgets as W
 from . import win32
 from .paths import APP_DIR
 
-PAGES = ("look", "behaviour", "updates", "about")
-PAGE_ALIASES = {"behave": "behaviour", "update": "updates"}
+PAGES = ("look", "behaviour", "ai", "updates", "about")
+PAGE_ALIASES = {"behave": "behaviour", "update": "updates", "chat": "ai"}
 X0, Y0 = T.SIDEBAR_W + 22, T.TITLE_H + 16          # main area origin (mockup: main padding 16/22)
 LEFT_W, RIGHT_X, RIGHT_W = 312, 534, 214
 HIDE_SECONDS = 3600
@@ -32,7 +32,12 @@ SOURCE_NOTE = "You're running Desk Cat from source — update with git pull."
 SAVE_WARNING = "Settings couldn't be saved — check the settings folder."
 BACKENDS = {"poll": "Polling", "polling": "Polling", "raw": "Raw Input", "rawinput": "Raw Input"}
 PRIVACY = ("Keys are only used to move the paws and show the letter for under a second. Nothing is "
-           "logged, stored or sent, and Desk Cat has no network code.")
+           "logged, stored or sent. Desk Cat goes online only to check GitHub for updates, and the chat sends "
+           "what you type in it only to the AI app you connect.")
+AI_NOTE = ("Chats aren't saved. What you type in the chat goes only to the AI you connect: Claude Code sends it "
+           "to Anthropic with your sign-in; Ollama, LM Studio and Jan keep it on this PC.")
+AI_ACTIONS = {"ready": "Connect", "signin": "Sign in", "not_running": "Open it", "missing": "Get it"}
+AI_ROW_H = 44
 
 
 class SettingsWindow:
@@ -105,7 +110,7 @@ class SettingsWindow:
         add(W.CircleButton(734, 7, "close", self.close))
         self.nav = {}
         for i, (p, icon, label) in enumerate((("look", "PaintBoardIcon", "Look"), ("behaviour", "PawPrintIcon", "Behaviour"),
-                                              ("updates", "Download04Icon", "Updates"),
+                                              ("ai", "SparklesIcon", "AI"), ("updates", "Download04Icon", "Updates"),
                                               ("about", "InformationCircleIcon", "About"))):
             self.nav[p] = add(W.NavItem(12, 54 + 45 * i, icon, label, on_select=lambda w, p=p: self.set_page(p)))
         add(W.Label(24, T.WIN_H - 14 - 17.4, f"v{self.version}" if self.version[0].isdigit() else self.version,
@@ -113,6 +118,7 @@ class SettingsWindow:
         self._build_look()
         self._build_behaviour()
         self._build_preview_column()
+        self._build_ai()
         self._build_updates()
         self._build_about()
         # footer on every page, shown only while the last settings save failed (QA F3)
@@ -214,6 +220,78 @@ class SettingsWindow:
         self.upd_prog = add(W.Label(X0 + 216, by + 1, "", size=12, color=T.MUTED, w=full_w - 216, line=17.4 / 12), pg)
         self.upd_bar = add(W.ProgressBar(X0 + 216, by + 24, full_w - 216), pg)
         self.upd_source = add(W.Label(X0, by + 10, SOURCE_NOTE, size=12.5, color=T.MUTED, w=full_w), pg)
+
+    def _build_ai(self):
+        """AI page: the AI apps found on this PC (connect / sign in / open / get), cat voice, privacy note."""
+        from . import ai as _ai
+        add, pg = self._add, "ai"
+        full_w = T.WIN_W - X0 - 22
+        cx, cw = X0 + 14, full_w - 28
+        self._h2(X0, Y0, "Connect an AI", pg)
+        add(W.Label(X0, Y0 + 23, "Double-click the cat to chat. Desk Cat uses an AI app on this PC.",
+                    size=12, color=T.MUTED, w=full_w - 120, wrap=True), pg)
+        self.ai_rescan_btn = add(W.Button(X0 + full_w - 108, Y0 - 3, "Rescan", self._ai_rescan, w=108, h=32,
+                                          soft=True), pg)
+        top = 112
+        n = len(_ai.PROVIDERS)
+        add(W.Panel(X0, top, full_w, 2 + n * AI_ROW_H + 2, T.CARD, radius=14,
+                    dividers=[2 + AI_ROW_H * k for k in range(1, n)]), pg)
+        self.ai_rows, self.ai_btns = {}, {}
+        for k, p in enumerate(_ai.PROVIDERS):
+            y = top + 2 + AI_ROW_H * k
+            icon = "terminal" if p["kind"] == "cli" else "chip"
+            self.ai_rows[p["id"]] = add(W.ProviderRow(cx, y + 3, cw, AI_ROW_H - 6, p["name"], icon), pg)
+            self.ai_btns[p["id"]] = add(W.Button(cx + cw - 104, y + (AI_ROW_H - 30) / 2, "Connect",
+                                                 lambda pid=p["id"]: self._ai_action(pid), w=104, h=30, soft=True,
+                                                 bg=T.CARD), pg)
+        y = top + 2 + n * AI_ROW_H + 2 + 14
+        add(W.Panel(X0, y, full_w, 47, T.CARD, radius=14), pg)
+        add(W.Label(cx, y + (47 - 20.3) / 2, "Answer like a cat", size=14, bg=T.CARD), pg)
+        self.ai_voice = add(W.Toggle(cx + cw - 42, y + (47 - 24) / 2, True,
+                                     on_change=lambda v: self.ctl.set_settings(ai_cat_voice=v)), pg)
+        add(W.Label(X0, y + 47 + 12, AI_NOTE, size=12, color=T.MUTED, w=full_w, wrap=True), pg)
+
+    def _ai_rescan(self):
+        fn = getattr(self.ctl, "ai_rescan", None)
+        if fn is not None:
+            fn()
+
+    def _ai_action(self, pid):
+        fn = getattr(self.ctl, "ai_action", None)
+        if fn is not None:
+            fn(pid)
+
+    def _refresh_ai(self):
+        fn = getattr(self.ctl, "ai_info", None)
+        if fn is None or not hasattr(self, "ai_rows"):
+            return
+        info = dict(fn() or {})
+        scanning = info.get("scan") == "scanning"
+        scanned = info.get("scanned", False)
+        self.ai_rescan_btn.set_text("Looking…" if scanning else "Rescan")
+        self.ai_rescan_btn.set_disabled(scanning)
+        connected = info.get("connected")
+        for p in info.get("providers") or ():
+            pid = p.get("id")
+            row, btn = self.ai_rows.get(pid), self.ai_btns.get(pid)
+            if row is None:
+                continue
+            st = p.get("status")
+            if not scanned:
+                row.set("Looking…" if scanning else "", False)
+                self._cond_visible(btn, False)
+                continue
+            is_on = pid == connected and st == "ready"
+            detail = p.get("detail") or ""
+            if pid == connected and st != "ready":
+                detail = "Connected, but " + detail[:1].lower() + detail[1:] if detail else "Connected"
+            row.set(detail, is_on)
+            label = AI_ACTIONS.get(st)
+            btn.set_text(label or "")
+            self._cond_visible(btn, bool(label) and not is_on)
+        cfg = self.ctl.settings()
+        if not self.ai_voice.pressed:
+            self.ai_voice.set_value(bool(cfg.get("ai_cat_voice", True)), animate=self.shown)
 
     def _cond_visible(self, widget, on):
         """Show/hide a widget inside a page depending on state; applied now if its page is showing."""
@@ -400,6 +478,7 @@ class SettingsWindow:
         self.hide_btn.set_text("Show cat now" if self.is_hidden() else "Hide cat for 1 hour")
         self.host.set_visible([self.save_warn], not self.ctl.last_save_ok())
         self._refresh_updates()
+        self._refresh_ai()
         if self.about_input is not None:
             self.about_input.set_text(f"{BACKENDS.get(cfg.get('input_backend', 'poll'), 'Polling')}. "
                                       "Only key up/down state is read; key presses are never recorded.")
@@ -463,6 +542,10 @@ class SettingsWindow:
         self.host.set_visible([w for w in self.pages[page] if not self._cond.get(w, True)], False)
         for p, n in self.nav.items():
             n.set_selected(p == page)
+        if page == "ai":
+            fn = getattr(self.ctl, "ai_page_opened", None)    # look for AI apps (again) when the page opens
+            if fn is not None:
+                fn()
 
     def show(self, page=None):
         """Map the window (centred on the pointer's monitor), with the borderless chrome."""

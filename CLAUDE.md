@@ -12,15 +12,26 @@ with a transparent background, and reacts to the user's real input:
   screen edge do not.
 - **Petting:** wiggling the cursor over the cat's head, or a plain click on the cat → happy closed eyes,
   head wiggle, floating hearts.
+- **AI chat:** double-click the cat → a chat window (`ui_chat.py`, 380×372 logical px, separate topmost window
+  with a click-through speech-bubble tail; the cat never resizes) above the cat's head, or below it near the top
+  of the screen; it follows the cat after a drag. Answers come from an AI app already installed, connected in
+  Settings → AI (`ai.py`): Claude Code (`claude.exe -p --restricted --tools "" --strict-mcp-config
+  --setting-sources "" --no-session-persistence`, user text on stdin only, empty temp cwd, no shell) or a local
+  OpenAI-compatible server on 127.0.0.1 (Ollama 11434, LM Studio 1234, Jan 1337). Gemini CLI and Codex CLI are
+  detected but shown "not supported yet": neither documents a way to switch off every tool. While the AI writes,
+  the cat taps its paws (no letters; not while paused/hidden). Chats live in memory only (New chat / quit clears).
 - **Napping:** after `nap_after` seconds (15–300, default 45) without input the cat sleeps (closed eyes,
   head bob, z's). Any input wakes it. Transitions (idle, nap, petting, look) are smoothed, no jumps.
 - **Privacy:** in a native Win32 password edit (`ES_PASSWORD`) the eyes narrow and no letters are shown —
   checked at every key press. Letters exist only as A–Z/0–9 labels for < 1 s; nothing is logged, stored
-  or sent. The only network code is `deskcat/updater.py` (GitHub releases API once a day if enabled, and the
-  installer download on "Update now"; HTTPS to GitHub hosts only; sha256 from the release asset verified).
+  or sent. Network code: `deskcat/updater.py` (GitHub releases API once a day if enabled, and the installer
+  download on "Update now"; HTTPS to GitHub hosts only; sha256 from the release asset verified) and
+  `deskcat/ai.py` (only http://127.0.0.1 for local models, no proxy; Claude Code does its own networking). Only
+  text the user types into the chat window is sent, and only to the AI they connected.
 - **Settings window** (tray left-click, popup "Open settings…", or launching the app a second time):
   Look (8 coats with live previews, size Mini/Small/Normal/Big, 4 desk colours), Behaviour (key letters,
-  green screen, Start with Windows, Pause reactions, nap slider), About. Borderless custom title bar,
+  green screen, Start with Windows, Pause reactions, nap slider), AI (detected AI apps: Connect / Sign in /
+  Open it / Get it, Rescan, "Answer like a cat"), Updates, About. Borderless custom title bar,
   Windows 11 rounded corners, Nunito font, Hugeicons sidebar.
 - **Tray icon** (cat head in the current coat) and a **styled right-click popup** (on the cat or the tray):
   Open settings…, Hide cat / Show cat, Pause reactions, Move to bottom-right, Quit.
@@ -59,9 +70,10 @@ with a transparent background, and reacts to the user's real input:
 | `deskcat/previews.py`, `uiicons.py` | Settings previews, coat tiles, tray icons (own caches); Pillow-only Hugeicons rasteriser. |
 | `deskcat/scheduler.py`, `frame_timer.py`, `timing.py` | Fixed 60 fps deadlines; `Waker` (one coalesced cross-thread wake, one tick chain); high-resolution waitable timer (fallback: `after()` + `timeBeginPeriod`); renderer sleeps when nothing animates; frame errors advance the deadline and log type+file:line only. |
 | `deskcat/ui_*.py`, `tray.py`, `assets/` | Settings window, Pillow-drawn widgets, theme, styled popup, tray wrapper; Nunito (OFL) and Hugeicons (MIT) licences in `assets/`. `ui_menu.py` = native fallback menu. |
+| `deskcat/ai.py`, `deskcat/ui_chat.py` | AI chat: provider detection (`detect_one`), `Assistant` (scan, connect, send on a worker thread, cancel), the chat window and its placement (`place`). |
 | `deskcat/config.py` | Settings schema v2: validation per key (bad values → defaults, never crash), BOM tolerant, corrupt file kept as `.bad-*`, atomic save with retry, stale temp cleanup. |
 | `deskcat/startup.py`, `paths.py` | Start-with-Windows shortcut (known-folder path, full System32 PowerShell, async); resource paths (`sys._MEIPASS`). |
-| `tests/` | 423 unit/integration tests incl. golden-frame manifest (308 frames), v1.0.2 behaviour traces. |
+| `tests/` | 507 unit/integration tests incl. golden-frame manifest (308 frames), v1.0.2 behaviour traces. |
 | `.github/workflows/` | `release.yml` (push to `main` → tests → exe/dmg/deb → GitHub release), `tests.yml` (dev branches). |
 
 Threading rules: only the Tk thread touches tkinter. Background threads (frame timer, raw input) wake it
@@ -76,7 +88,8 @@ Coordinates: cat geometry is authored in the reel's 1080×1920 space; the window
 Settings: `%APPDATA%\DeskCat\settings.json` (Microsoft Store Python virtualizes this under
 `%LOCALAPPDATA%\Packages\PythonSoftwareFoundation.Python.3.13_qbz5n2kfra8p0\LocalCache\Roaming\DeskCat\`;
 the exe uses the real `%APPDATA%`). Keys: coat, size, desk, letters, green, x, y, nap_after, paused,
-hidden_until, input_backend (`poll` default | `raw`), first_run, schema.
+hidden_until, input_backend (`poll` default | `raw`), first_run, update_check, update_last_check,
+update_notified, update_skipped, ai_provider (`""` | an `ai.PROVIDER_IDS` id), ai_cat_voice, schema.
 
 ## Build and release
 - `VERSION` holds `MAJOR.MINOR` (`1.1`); every push to `main` publishes `v<MAJOR.MINOR>.<n>` (n = last tag
@@ -105,3 +118,8 @@ hidden_until, input_backend (`poll` default | `raw`), first_run, schema.
 - The high-resolution frame timer costs about +1 point of idle CPU in exchange for steadier frame pacing.
 - Opening the settings window costs ~40–55 ms once (a ~3-frame hitch of the cat).
 - Mixed-DPI multi-monitor setups are untested on real hardware.
+- AI chat: the Claude Code path is checked up to its sign-in check (the init event shows no tools and no MCP
+  servers with the chat flags); Ollama / LM Studio / Jan are tested only against a fake OpenAI-compatible server.
+  Microsoft Store Python cannot see `%APPDATA%
+pm` (its AppData is virtualized), so from source Claude Code is
+  found only if `claude.exe` is on PATH; the installed exe sees it normally.

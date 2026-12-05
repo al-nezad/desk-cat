@@ -1,4 +1,7 @@
 ## What's new in Desk Cat
+- **Chat with your cat.** Double-click the cat and a chat window opens over its head. Ask anything; the cat
+  types along while it thinks. Desk Cat uses an AI app that's already on your PC: Claude Code (your own
+  sign-in) or a local model in Ollama, LM Studio or Jan. Connect one in Settings → AI. Chats aren't saved.
 - **Updates inside the app.** Desk Cat now tells you when a new version is out (a notification by the clock
   and an orange "!" on Settings → Updates). One click on **Update now** downloads it, checks it, installs it
   and restarts your cat. You can turn automatic checks off on the same page.

@@ -3,16 +3,17 @@
 at call time). DeskCat.start() (called only by main(), once mainloop runs) starts the threads: frame
 timer, raw input (if configured) and the tray. It also implements contracts.AppController for the
 settings window, the styled popup menu and the tray."""
+import os
 import sys
 import time
 import tkinter as tk
 from collections import OrderedDict
 
-from . import (__version__, behaviour, config, input_poll, input_raw, previews, render as rendering, scheduler,
-               paths, startup, tray as tray_mod, ui_menu, ui_popup_menu, ui_settings, updater, win32)
+from . import (__version__, ai, behaviour, config, input_poll, input_raw, previews, render as rendering, scheduler,
+               paths, startup, tray as tray_mod, ui_chat, ui_menu, ui_popup_menu, ui_settings, updater, win32)
 from .config import SIZES, load_cfg, save_cfg
 from .critter import Critter
-from .geometry import RH, RW, X0, Y0
+from .geometry import HEAD, RH, RW, X0, Y0
 from .win32 import (GWL_EXSTYLE, HWND_TOPMOST, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
                     WS_EX_TOPMOST, LayeredWindow, cursor_pos, last_input_tick, work_area)
 
@@ -20,6 +21,7 @@ HIDE_CHECK_S = 1.0                     # while hidden: how often the timed hide 
 SAVE_DEBOUNCE_MS = 400                 # nap slider: save once it stops moving
 UPDATE_FIRST_CHECK_MS = 60_000         # automatic update check: a minute after start, then hourly 'is it due?'
 UPDATE_POLL_MS = 3_600_000
+AI_RESCAN_S = 5.0                      # Settings → AI looks for AI apps again when opened, at most this often
 
 
 def _no_wake():
@@ -77,6 +79,10 @@ class DeskCat:
         self.updater = updater.Updater(__version__, updater.is_supported(), self._update_changed_threadsafe)
         self.updater.info["auto"] = bool(self.cfg.get("update_check", True))
         self._update_job = None
+        self.assistant = ai.Assistant(self._ai_changed_threadsafe, provider=self.cfg.get("ai_provider") or None,
+                                      cat_voice=self.cfg.get("ai_cat_voice", True))
+        self._ai_scan_t = -1e9
+        self.chat_win = None
 
         self.critter = Critter(self, now, bounds=win32.work_area_for_point)
         self.build_menu()                             # native menu: fallback only (styled popup first)
@@ -84,6 +90,7 @@ class DeskCat:
         self.root.bind("<B1-Motion>", self.on_drag)
         self.root.bind("<ButtonRelease-1>", self.on_release)
         self.root.bind("<ButtonPress-3>", self.on_right_click)
+        self.root.bind("<Double-Button-1>", self.on_double_click)
         self.tick()
 
     # ---------------------------------------------------------- lifecycle (main() only)
@@ -126,6 +133,8 @@ class DeskCat:
             except tk.TclError:
                 pass
             self._update_job = None
+        self.close_chat()
+        self.assistant.cancel()                       # a reply in progress: its CLI process is killed
         if self.settings_win is not None:
             try:
                 self.settings_win.close()
@@ -210,11 +219,13 @@ class DeskCat:
         self.cfg.update(behaviour.persisted(self))
         self._sync_labels()
         self.updater.info["auto"] = bool(self.cfg.get("update_check", True))
+        self.assistant.set_cat_voice(self.cfg.get("ai_cat_voice", True))
         if self.cfg["size"] != old["size"]:
             self.k = SIZES[self.cfg["size"]]
             w, h = self.win_size()
             self.x, self.y = int(cx - w / 2), int(by - h)
             self.clamp_to_screen()
+            self.root.after(0, self._chat_follow)
         self.last_sig = None                          # redraw now
         self._sync_menu_vars()
         if set(changes) <= {"nap_after"}:
@@ -290,6 +301,84 @@ class DeskCat:
             self.tray.refresh_tip()
         self._notify()
 
+    # ---------------------------------------------------------- AI chat (ai.py, ui_chat.py)
+    def ai_info(self):
+        return self.assistant.snapshot()
+
+    def ai_rescan(self):
+        self._ai_scan_t = time.perf_counter()
+        self.assistant.scan()
+
+    def ai_page_opened(self):
+        if time.perf_counter() - self._ai_scan_t >= AI_RESCAN_S:
+            self.ai_rescan()
+
+    def ai_connect(self, pid):
+        if not self.assistant.connect(pid):
+            return False
+        self.set_settings(ai_provider=pid or "")
+        return True
+
+    def ai_action(self, pid):
+        """The button on a provider row: Connect / Sign in / Open it / Get it (decided by its status)."""
+        st = self.assistant.status(pid)
+        if st == ai.READY:
+            return self.ai_connect(pid)
+        if st == ai.SIGNIN:
+            return self.assistant.sign_in(pid)
+        if st == ai.NOT_RUNNING:
+            ok = self.assistant.open_app(pid)
+            if ok:
+                self.root.after(6000, self.ai_rescan)            # give its server a moment to start
+            return ok
+        if st == ai.MISSING and pid in ai.BY_ID:
+            try:
+                os.startfile(ai.BY_ID[pid]["url"])                # the download page, in the user's browser
+                return True
+            except OSError:
+                return False
+        return False
+
+    def ai_send(self, text):
+        return self.assistant.send(text)
+
+    def ai_new_chat(self):
+        self.assistant.new_chat()
+
+    def _ai_changed_threadsafe(self):
+        self.call_soon(self._notify)                         # worker thread -> Tk thread
+
+    def chat_anchor(self):
+        """(head x, cat top, cat bottom) in screen px: where the chat window's tail points."""
+        w, h = self.win_size()
+        return self.x + (HEAD[0] - X0) * self.k, self.y, self.y + h
+
+    def open_chat(self):
+        if self.is_hidden():
+            self.unhide()
+        w = self.chat_win
+        if w is None or not w.alive:
+            w = self.chat_win = ui_chat.ChatWindow(self.root, self, anchor=self.chat_anchor,
+                                                   on_close=self._chat_closed)
+        w.show()
+        if not self.assistant.scanned:
+            self.ai_rescan()
+
+    def close_chat(self):
+        w, self.chat_win = self.chat_win, None
+        if w is not None:
+            try:
+                w.close()
+            except tk.TclError:
+                pass
+
+    def _chat_closed(self):
+        self.chat_win = None
+
+    def _chat_follow(self):
+        if self.chat_win is not None and self.chat_win.alive:
+            self.chat_win.reposition()
+
     def subscribe(self, fn):
         self._subs.append(fn)
 
@@ -332,6 +421,7 @@ class DeskCat:
         return previews.tray_icon(self.cfg["coat"], px)
 
     def hide_for(self, seconds):
+        self.close_chat()
         if seconds is None and self.tray is None:
             seconds = 3600.0                              # no tray icon to show it again: timed hide
         behaviour.hide_for(self, seconds, time.time())
@@ -439,6 +529,7 @@ class DeskCat:
         elif kind in ("display", "workarea"):
             self.clamp_to_screen()                        # not saved: the position returns with the monitor
             self.last_sig = None
+            self._chat_follow()
         elif kind == "endsession":
             self.save()
 
@@ -472,8 +563,17 @@ class DeskCat:
             elif self.drag:
                 self.clamp_to_screen()
                 self.save()
+                self._chat_follow()
         finally:
             self.drag = None                                       # never leave a drag stuck (renderer awake)
+
+    def on_double_click(self, e):
+        """Double-click the cat: open the chat (or close it if it is open). The first click still petted it."""
+        self.drag = None
+        if self.chat_win is not None and self.chat_win.alive:
+            self.close_chat()
+        else:
+            self.open_chat()
 
     def spawn_heart(self, now):
         return behaviour.spawn_heart(self, now)
@@ -484,7 +584,11 @@ class DeskCat:
         its events (behaviour.step; it ignores reactions while paused or hidden)."""
         self._pump_host_events()
         self._check_hide_expiry(now)
-        return behaviour.step(self, now, self.input.drain(now, self.cursor), self.cursor)
+        out = behaviour.step(self, now, self.input.drain(now, self.cursor), self.cursor)
+        a = getattr(self, "assistant", None)
+        if a is not None and a.state == "thinking":
+            behaviour.ai_typing(self, now)                  # the cat types while the AI writes its answer
+        return out
 
     # ---------------------------------------------------------- state -> picture (behaviour.py, render.py)
     def state(self, now):

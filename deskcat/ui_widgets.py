@@ -1047,6 +1047,41 @@ class ProgressBar(Widget):
             T.rrect(img, (x0, y0, max(x0 + 2 * r, x0 + (x1 - x0) * self.value), y1), r, fill=T.ACCENT)
 
 
+class ProviderRow(Widget):
+    """One AI app on Settings → AI: icon, name, status line, and a green 'Connected' pill when it is the one in
+    use. The action button next to it is a separate Button."""
+    interactive = focusable = False
+    margin = 0
+    GREEN, GREEN_SOFT = "#1e7a3f", "#dff3e5"
+
+    def __init__(self, x, y, w, h, name, icon, *, bg=T.CARD):
+        super().__init__(x, y, w, h, bg=bg)
+        self.name, self.icon, self.detail, self.connected = name, icon, "", False
+
+    def set(self, detail, connected):
+        if (detail, connected) != (self.detail, self.connected):
+            self.detail, self.connected = detail, connected
+            self.invalidate()
+
+    def content_key(self, now):
+        return (self.detail, self.connected)
+
+    def draw(self, img, th, box, now):
+        S = th.S
+        x0, y0, x1, y1 = box
+        cy = (y0 + y1) / 2
+        ic = th.icon(self.icon, 20, T.ACCENT_TEXT if self.connected else T.TEXT)
+        T.paste_icon(img, ic, x0, cy - ic.height / 2)
+        T.text(img, (x0 + S(32), cy - S(2)), self.name, th.font(800, 13.5), T.TEXT, "ls")
+        T.text(img, (x0 + S(32), cy + S(14)), self.detail, th.font(600, 11.5), T.MUTED, "ls")
+        if self.connected:
+            label = "Connected"
+            w = th.text_width(label, 700, 11.5) + 18
+            pill = (x1 - S(w), cy - S(11), x1, cy + S(11))
+            T.rrect(img, pill, S(11), fill=self.GREEN_SOFT)
+            T.text(img, ((pill[0] + pill[2]) / 2, cy), label, th.font(700, 11.5), self.GREEN, "mm")
+
+
 class NotesBox(Widget):
     """Scrollable, read-only release notes on a white card. Plain text; '- '/'* ' lines become bullets with a
     hanging indent, '#' lines are bold, ** and backticks are dropped. Wheel / arrows / PageUp/Down scroll."""

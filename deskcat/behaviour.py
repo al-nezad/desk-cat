@@ -139,6 +139,25 @@ def step(host, now, events, cursor):
     host.last_mouse = cursor
 
 
+AI_TAP_GAPS = (0.10, 0.14, 0.09, 0.17, 0.11, 0.13, 0.22, 0.10)   # s between paw taps: a natural, uneven rhythm
+
+
+def ai_typing(host, now):
+    """While the connected AI writes its answer, the cat types along: paw taps only, no letters. Nothing while
+    paused or hidden. Called by the app's poll() each tick while the chat is waiting; True if it typed."""
+    if getattr(host, "paused", False) or getattr(host, "hidden_until", None) is not None:
+        return False
+    n = getattr(host, "ai_tap_n", 0)
+    last = host.taps[-1][0] if host.taps else -9.0
+    if now - last < AI_TAP_GAPS[n % len(AI_TAP_GAPS)]:
+        return False
+    host.ai_tap_n = n + 1
+    host.taps.append((now, host.next_paw, None))
+    host.next_paw ^= 1
+    host.last_key = host.last_input = now
+    return True
+
+
 def cat_clicked(host, now):
     """A plain left click on the cat (on_release without a drag). Works while paused, and then also
     wakes the cat (the global button edge is not applied while paused)."""

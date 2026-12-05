@@ -23,6 +23,8 @@ import time
 
 import catart
 
+from .ai import PROVIDER_IDS as AI_PROVIDERS
+
 from .paths import APP_DIR as HERE
 
 CFG_DIR = os.path.join(os.environ.get("APPDATA", HERE), "DeskCat")
@@ -30,7 +32,8 @@ CFG = os.path.join(CFG_DIR, "settings.json")
 SCHEMA_VERSION = 2
 DEFAULTS = dict(coat="pepper", size="Normal", desk="classic", letters=True, green=False, x=None, y=None,
                 nap_after=45, schema=SCHEMA_VERSION, input_backend="poll", paused=False, hidden_until=None,
-                first_run=True, update_check=True, update_last_check=None, update_notified="", update_skipped="")
+                first_run=True, update_check=True, update_last_check=None, update_notified="", update_skipped="",
+                ai_provider="", ai_cat_voice=True)
 SIZES = {"Big": 0.35, "Normal": 0.24, "Small": 0.18, "Mini": 0.13}
 COAT_NAMES = {"pepper": "Black · green eyes", "gold": "Black · gold eyes", "calico": "Calico",
               "greywhite": "Grey & white", "silver": "Silver shaded", "mochi": "Mochi", "luna": "Luna",
@@ -90,7 +93,7 @@ def validate_cfg(raw, now=None, existed=True):
         if key in raw and out[key] != v:
             bad(key, f"invalid {v!r}")
 
-    for key in ("letters", "green", "paused", "update_check"):
+    for key in ("letters", "green", "paused", "update_check", "ai_cat_voice"):
         v = raw.get(key, DEFAULTS[key])
         out[key] = v if isinstance(v, bool) else DEFAULTS[key]
         if key in raw and not isinstance(v, bool):
@@ -145,6 +148,11 @@ def validate_cfg(raw, now=None, existed=True):
         out[key] = v.strip() if ok else ""
         if not ok:
             bad(key, f"not a version {v!r}")
+
+    v = raw.get("ai_provider", "")                                      # the connected AI app, "" for none
+    out["ai_provider"] = v if isinstance(v, str) and v in AI_PROVIDERS else ""
+    if v not in ("", None) and out["ai_provider"] != v:
+        bad("ai_provider", f"unknown {v!r}")
 
     schema = raw.get("schema")
     v1 = not (isinstance(schema, int) and not isinstance(schema, bool) and schema >= 2)

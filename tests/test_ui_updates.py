@@ -86,7 +86,7 @@ class UpdatesPageTests(unittest.TestCase):
 
     def test_opens_on_updates_page_with_four_nav_items(self):
         self.assertEqual(self.w.page, "updates")
-        self.assertEqual(list(self.w.nav), ["look", "behaviour", "updates", "about"])
+        self.assertEqual(list(self.w.nav), ["look", "behaviour", "ai", "updates", "about"])
         self.assertTrue(self.w.nav["updates"].selected)
 
     def test_up_to_date(self):

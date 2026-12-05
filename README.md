@@ -22,9 +22,14 @@
 - **A pet mouse.** A small grey mouse chases your cursor while you use the mouse, then runs home and sits.
 - **Pet it.** Wiggle the cursor over its head or click it: happy eyes and floating hearts.
 - **Naps.** Leave the computer alone and it falls asleep; any input wakes it.
-- **Private.** In password boxes it closes its eyes and shows no letters. Nothing you type is saved or sent
-  anywhere. The only time Desk Cat goes online is to ask GitHub whether a newer version exists (once a day,
-  can be turned off in Settings → Updates) and to download an update when you click **Update now**.
+- **Chat with the cat.** Double-click the cat and ask it anything. Desk Cat answers through an AI app that's
+  already on your PC: Claude Code (with your own Claude sign-in), or a local model in Ollama, LM Studio or Jan.
+  Connect one in **Settings → AI**. The cat types along while the answer is being written.
+- **Private.** In password boxes it closes its eyes and shows no letters. Nothing you type in other apps is
+  saved or sent anywhere. Desk Cat goes online only to ask GitHub whether a newer version exists (once a day,
+  can be turned off in Settings → Updates) and to download an update when you click **Update now**. What you
+  type in the chat goes only to the AI app you connected (Claude Code sends it to Anthropic; Ollama, LM Studio
+  and Jan keep it on your PC), and chats are never saved.
 - **Updates itself.** When a new version is out, you get a notification and an orange "!" in Settings →
   Updates; one click installs it.
 - **Yours to style.** 8 coats, 4 sizes, 4 desk colours, green-screen mode for streaming, pause and hide.

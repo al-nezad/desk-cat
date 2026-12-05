@@ -351,12 +351,10 @@ def detect_one(p, *, which=shutil.which, run=None, models=list_models, exists=os
             else:
                 info.update(status=READY, detail=p["blurb"])
             return info
-        if p["kind"] == "cli":                                   # gemini, codex
+        if p["kind"] == "cli":                                   # gemini, codex: no documented tool-free mode
             exe = which(p["command"])
-            if not exe:
-                return info
             info.update(path=exe, status=UNSUPPORTED,
-                        detail="Installed · not supported yet (Desk Cat can't switch off its tools)")
+                        detail=("Installed · " if exe else "") + "not supported yet (its tools can't be switched off)")
             return info
         found = models(p["port"])
         if found is None:

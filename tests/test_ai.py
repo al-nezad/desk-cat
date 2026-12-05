@@ -118,6 +118,8 @@ class Detection(unittest.TestCase):
         for pid in ("gemini", "codex"):
             st = ai.detect_one(ai.BY_ID[pid], which=lambda n: r"C:\x\%s.cmd" % n)
             self.assertEqual(st["status"], ai.UNSUPPORTED)
+            st2 = ai.detect_one(ai.BY_ID[pid], which=lambda n: None)
+            self.assertEqual(st2["status"], ai.UNSUPPORTED)             # no "Get it" for an app we can't use
             a, _ = make()
             a.results[pid] = st
             self.assertFalse(a.connect(pid))

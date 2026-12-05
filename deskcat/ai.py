@@ -39,10 +39,12 @@ SYSTEM_CAT = ("You are Desk Cat, a small friendly cartoon cat who lives on the u
               "a tiny keyboard. Answer the user's question helpfully and correctly. Write plain text (no Markdown "
               "headings, tables or code fences unless the user asks for code) and keep replies short unless the "
               "user asks for more. A light, playful cat touch now and then is welcome, but never at the cost of a "
-              "clear answer. You cannot use tools, files or the internet here.")
+              "clear answer. Don't use emoji (the chat can't show them). You cannot use tools, files or the "
+              "internet here.")
 SYSTEM_PLAIN = ("You are a helpful assistant inside Desk Cat, a desktop pet app. Write plain text (no Markdown "
                 "headings, tables or code fences unless the user asks for code) and keep replies short unless the "
-                "user asks for more. You cannot use tools, files or the internet here.")
+                "user asks for more. Don't use emoji (the chat can't show them). You cannot use tools, files or the "
+                "internet here.")
 
 LOCAL_HOST = "127.0.0.1"
 
@@ -354,7 +356,7 @@ def detect_one(p, *, which=shutil.which, run=None, models=list_models, exists=os
         if p["kind"] == "cli":                                   # gemini, codex: no documented tool-free mode
             exe = which(p["command"])
             info.update(path=exe, status=UNSUPPORTED,
-                        detail=("Installed · " if exe else "") + "not supported yet (its tools can't be switched off)")
+                        detail=("Installed · not" if exe else "Not") + " supported yet (its tools can't be switched off)")
             return info
         found = models(p["port"])
         if found is None:

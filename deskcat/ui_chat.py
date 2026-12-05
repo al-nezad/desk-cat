@@ -28,6 +28,19 @@ COPIED_S = 1.5
 
 
 # ------------------------------------------------------------------ pure helpers (unit-tested)
+def displayable(text):
+    """Text as the chat can draw it: Nunito has no emoji, so emoji, pictographs, variation selectors and
+    zero-width joiners are dropped (shown as nothing instead of an empty box). Copy keeps the original."""
+    out = []
+    for ch in text:
+        o = ord(ch)
+        if o >= 0x1F000 or 0x2600 <= o <= 0x27BF or 0x2B00 <= o <= 0x2BFF or o in (0x200D, 0xFE0E, 0xFE0F) \
+                or 0x1F1E6 <= o <= 0x1F1FF:
+            continue
+        out.append(ch)
+    return "".join(out).replace("  ", " ").rstrip()
+
+
 def place(anchor, size, work, tail_h):
     """Where the window goes. anchor = (head_x, cat_top, cat_bottom) screen px; size = (w, h) px of the window;
     work = (L, T, R, B). Returns (x, y, below, tail_x): above the cat when it fits, else below it."""
@@ -138,7 +151,7 @@ class ChatLog(W.Widget):
         inner = self.bubble_w() - 2 * self.BPX
         for i, (role, text, err) in enumerate(self.messages):
             lines = []
-            for para in text.split("\n"):
+            for para in displayable(text).split("\n"):
                 lines.extend(th.wrap(para, 600, self.SIZE, inner) if para.strip() else [""])
             while lines and not lines[-1]:
                 lines.pop()

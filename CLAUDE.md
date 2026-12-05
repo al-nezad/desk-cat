@@ -73,7 +73,7 @@ with a transparent background, and reacts to the user's real input:
 | `deskcat/ai.py`, `deskcat/ui_chat.py` | AI chat: provider detection (`detect_one`), `Assistant` (scan, connect, send on a worker thread, cancel), the chat window and its placement (`place`). |
 | `deskcat/config.py` | Settings schema v2: validation per key (bad values → defaults, never crash), BOM tolerant, corrupt file kept as `.bad-*`, atomic save with retry, stale temp cleanup. |
 | `deskcat/startup.py`, `paths.py` | Start-with-Windows shortcut (known-folder path, full System32 PowerShell, async); resource paths (`sys._MEIPASS`). |
-| `tests/` | 507 unit/integration tests incl. golden-frame manifest (308 frames), v1.0.2 behaviour traces. |
+| `tests/` | 508 unit/integration tests incl. golden-frame manifest (308 frames), v1.0.2 behaviour traces. |
 | `.github/workflows/` | `release.yml` (push to `main` → tests → exe/dmg/deb → GitHub release), `tests.yml` (dev branches). |
 
 Threading rules: only the Tk thread touches tkinter. Background threads (frame timer, raw input) wake it
@@ -118,8 +118,10 @@ update_notified, update_skipped, ai_provider (`""` | an `ai.PROVIDER_IDS` id), a
 - The high-resolution frame timer costs about +1 point of idle CPU in exchange for steadier frame pacing.
 - Opening the settings window costs ~40–55 ms once (a ~3-frame hitch of the cat).
 - Mixed-DPI multi-monitor setups are untested on real hardware.
-- AI chat: the Claude Code path is checked up to its sign-in check (the init event shows no tools and no MCP
-  servers with the chat flags); Ollama / LM Studio / Jan are tested only against a fake OpenAI-compatible server.
+- AI chat: Claude Code was tested live (2026-12-06, CLI 2.1.310, built exe): replies in ~3 s, history works, and
+  asked to run whoami / read / write files it could not (init event: no tools, no MCP servers; no tool_use or
+  hook events). Ollama / LM Studio / Jan are tested only against a fake OpenAI-compatible server. Emoji in
+  replies are dropped for display (Nunito has none; Copy keeps them).
   Microsoft Store Python cannot see `%APPDATA%
 pm` (its AppData is virtualized), so from source Claude Code is
   found only if `claude.exe` is on PATH; the installed exe sees it normally.

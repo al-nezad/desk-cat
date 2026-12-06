@@ -76,7 +76,7 @@ with a transparent background, and reacts to the user's real input:
 | `deskcat/ai.py`, `deskcat/ui_chat.py` | AI chat: provider detection (`detect_one`), `Assistant` (scan, connect, send on a worker thread, cancel), the chat window and its placement (`place`). |
 | `deskcat/config.py` | Settings schema v2: validation per key (bad values → defaults, never crash), BOM tolerant, corrupt file kept as `.bad-*`, atomic save with retry, stale temp cleanup. |
 | `deskcat/startup.py`, `paths.py` | Start-with-Windows shortcut (known-folder path, full System32 PowerShell, async); resource paths (`sys._MEIPASS`). |
-| `tests/` | 508 unit/integration tests incl. golden-frame manifest (308 frames), v1.0.2 behaviour traces. |
+| `tests/` | 514 unit/integration tests incl. golden-frame manifest (308 frames), v1.0.2 behaviour traces. |
 | `.github/workflows/` | `release.yml` (push to `main` → tests → exe/dmg/deb → GitHub release), `tests.yml` (dev branches). |
 
 Threading rules: only the Tk thread touches tkinter. Background threads (frame timer, raw input) wake it
@@ -99,7 +99,13 @@ update_notified, update_skipped, ai_provider (`""` | an `ai.PROVIDER_IDS` id), a
   in the series + 1). CI: compile check, `tests/run_all.py`, stamps `deskcat/_version.py`, PyInstaller
   (`--add-data assets`, `--icon assets/desk_cat.ico`), smoke test (cat window must reach full size; prints the
   exe manifest / DPI awareness), Inno Setup installer + `packaging/test_installer.py` (silent install, check
-  shortcuts and the Apps entry, silent uninstall), then the release. Only the release job has a write token.
+  shortcuts and the Apps entry; then the in-app update path: a helper holds the `DeskCat.SingleInstance` mutex for
+  5 s while `updater.launch_installer` runs the setup from the cache folder, which must wait, reinstall the deleted
+  program, log "DeskCat: waited" and leave the cache empty after `clean_cache`; silent uninstall), then the
+  release. Only the release job has a write token. A push to `main` publishes to every installed cat (they update
+  themselves), so push only when a release is intended; a failing build publishes nothing.
+- Inno Setup keeps the source file's timestamp on installed files: check "was it written" by deleting it first,
+  never by comparing modification times.
 - macOS `.dmg` / Linux `.deb` are built but do not run (Windows-only APIs).
 
 ## Measured (2026-12-04, this PC, Normal size; see the dev benchmark record for method)
@@ -112,6 +118,18 @@ update_notified, update_skipped, ai_provider (`""` | an `ai.PROVIDER_IDS` id), a
 | Idle CPU, isolated in-process (idleprof) | 8.4 % | 8.5 % (old timer) / 9.5 % (high-res timer) |
 | Active CPU, bench2 (noisy machine) | 20–23 % | 19–24 % |
 | Memory: private / working set / threads | 21.4 MB / 38.9 MB / 5 | 25.8 MB / 43.9 MB / 9 |
+
+## Testing on this PC (Claude desktop)
+- Shells started by the Claude desktop app run in its MSIX package container: new folders under
+  `%LOCALAPPDATA%`/`%APPDATA%` (e.g. `DeskCat\cache`) and HKCU writes (the installer's Uninstall key) land in Claude's
+  private copy, not the real ones. Existing folders (`Programs\Desk Cat`, Start menu, Startup) are written for real.
+- Processes started from those shells (even via `explorer.exe <path>`) can be killed when the command ends.
+- To install, launch or inspect for real, use `Invoke-CimMethod Win32_Process -MethodName Create` with full paths
+  (no env-var expansion) and write any output to a file under `C:\PC` (not virtualized).
+- Microsoft Store Python has its own container: it can't see `%APPDATA%\npm` (Claude Code), and processes it
+  launches inherit that view. Test the AI chat in a PyInstaller build launched from PowerShell or WMI.
+- Live UI tests that click must first bring the target window to the front: a window behind another app takes
+  the clicks into that app.
 
 ## Known limitations
 - Password detection sees native Win32 edits only (not browsers/Electron/UWP); turn off key letters when sharing.

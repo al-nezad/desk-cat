@@ -49,8 +49,7 @@ def in_app_update(setup, hold_s=5.0):
     from deskcat import updater
     problems = []
     import shutil
-    before = os.path.getmtime(EXE)
-    time.sleep(1.1)
+    os.remove(EXE)                  # proof the update writes the program (Inno keeps the source file's timestamp)
     cache = updater.cache_dir()                            # as the app does: the download sits in the cache
     os.makedirs(cache, exist_ok=True)
     cached = os.path.join(cache, "DeskCat-Setup-9.9.9.exe")
@@ -69,7 +68,7 @@ def in_app_update(setup, hold_s=5.0):
                                                                                "found" if text else "MISSING"))
     for label, ok in (("update exit code 0", rc == 0),
                       ("update waited for the running cat", took >= hold_s - 1.0),
-                      ("update replaced the program", os.path.isfile(EXE) and os.path.getmtime(EXE) > before),
+                      ("update installed the program", os.path.isfile(EXE)),
                       ("update log says it waited", "DeskCat: waited" in text),
                       ("cache cleaned after the update", removed == 1 and not os.path.exists(cached))):
         print(("ok   " if ok else "MISS ") + label)

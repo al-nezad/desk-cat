@@ -66,7 +66,7 @@ class Placement(unittest.TestCase):
         self.assertEqual(ui_chat.displayable("Easy as batting a pencil off the desk! \U0001F43E"),
                          "Easy as batting a pencil off the desk!")
         self.assertEqual(ui_chat.displayable("Hi ❤️ there \U0001F468‍\U0001F4BB!"), "Hi there !")
-        self.assertEqual(ui_chat.displayable("15% · 2,400 → 360 — ok"), "15% · 2,400 → 360 — ok")
+        self.assertEqual(ui_chat.displayable("15% · 2,400 → 360 — ok"), "15% · 2,400 -> 360 — ok")
 
     def test_tail_image(self):
         down = ui_chat.tail_image(1.0, False, T.WIN, T.LINE)

@@ -1,4 +1,5 @@
 ## What's new in Desk Cat
+- **Tidier "What's new".** Release notes now wrap neatly to the box, and arrows show properly.
 - **Fixed: Claude Code showed "Not found"** when it had been installed from the Claude app's own terminal.
   Desk Cat now finds it there too.
 - **Fixed: the cat didn't come back after an update** (an "Error: Failed to load Python DLL" box instead). The

@@ -32,6 +32,7 @@ def displayable(text):
     """Text as the chat can draw it: Nunito has no emoji, so emoji, pictographs, variation selectors and
     zero-width joiners are dropped (shown as nothing instead of an empty box). Copy keeps the original."""
     out = []
+    text = text.replace("→", "->").replace("←", "<-")             # Nunito has no arrows
     for ch in text:
         o = ord(ch)
         if o >= 0x1F000 or 0x2600 <= o <= 0x27BF or 0x2B00 <= o <= 0x2BFF or o in (0x200D, 0xFE0E, 0xFE0F) \

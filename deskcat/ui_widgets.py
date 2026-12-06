@@ -1082,6 +1082,20 @@ class ProviderRow(Widget):
             T.text(img, ((pill[0] + pill[2]) / 2, cy), label, th.font(700, 11.5), self.GREEN, "mm")
 
 
+def unwrap(text):
+    """Markdown-style paragraphs: a line that continues the one above (not blank, not a '#' heading, not a
+    '- '/'* '/'• ' bullet) is joined to it, so hard-wrapped release notes re-wrap to the box width."""
+    out = []
+    for raw in (text or "").replace("\r\n", "\n").split("\n"):
+        s = raw.strip()
+        starts = not s or s.startswith("#") or s[:2] in ("- ", "* ", "• ")
+        if out and out[-1].strip() and not starts and not out[-1].strip().startswith("#"):
+            out[-1] = out[-1].rstrip() + " " + s
+        else:
+            out.append(raw)
+    return out
+
+
 class NotesBox(Widget):
     """Scrollable, read-only release notes on a white card. Plain text; '- '/'* ' lines become bullets with a
     hanging indent, '#' lines are bold, ** and backticks are dropped. Wheel / arrows / PageUp/Down scroll."""
@@ -1107,8 +1121,8 @@ class NotesBox(Widget):
         if self._lines_cache and self._lines_cache[0] == key:
             return self._lines_cache[1]
         out, width = [], self.w - 2 * self.PAD - 10
-        for raw in (self.text or "").replace("\r\n", "\n").split("\n"):
-            s = raw.strip().replace("**", "").replace("`", "")
+        for raw in unwrap(self.text):
+            s = raw.strip().replace("**", "").replace("`", "").replace("→", ">")    # Nunito has no arrow
             if not s:
                 out.append(("", 600, 0))
                 continue

@@ -45,6 +45,16 @@ class HelperTests(unittest.TestCase):
 
 
 class NotesBoxTests(unittest.TestCase):
+    def test_hard_wrapped_lines_are_joined(self):
+        text = ("## What's new\n- **Fixed: one.** It said\n  more words here.\n- Two\n\nPlain para\ncontinues.")
+        self.assertEqual(W.unwrap(text), ["## What's new", "- **Fixed: one.** It said more words here.", "- Two",
+                                          "", "Plain para continues."])
+        h = W.Host(W.MemorySurface(), T.Theme(1.0))
+        box = h.add(W.NotesBox(0, 0, 548, 150, text))
+        lines = [s for s, _, _ in box.lines(h.theme)]
+        self.assertIn("• Fixed: one. It said more words here.", lines)
+
+
     def test_bullets_headings_and_scroll(self):
         h = W.Host(W.MemorySurface(), T.Theme(1.0))
         box = h.add(W.NotesBox(0, 0, 548, 150, "\n".join(f"- item {i}" for i in range(40))))

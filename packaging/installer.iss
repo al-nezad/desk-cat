@@ -71,6 +71,25 @@ begin
   Result := Pos('/NORELAUNCH', UpperCase(GetCmdTail)) > 0;
 end;
 
+function InitializeSetup(): Boolean;
+var
+  i: Integer;
+begin
+  { In-app update: the running cat starts this setup with /DESKCATWAIT and then quits. Wait (up to 30 s) until
+    it has let go of its single-instance mutex, so a silent update never meets the "Desk Cat is running" check. }
+  if Pos('/DESKCATWAIT', UpperCase(GetCmdTail)) > 0 then
+  begin
+    i := 0;
+    while CheckForMutexes('DeskCat.SingleInstance') and (i < 120) do
+    begin
+      Sleep(250);
+      i := i + 1;
+    end;
+    Log(Format('DeskCat: waited %d ms for the running cat to quit', [i * 250]));
+  end;
+  Result := True;
+end;
+
 [UninstallDelete]
 ; The app may have created this itself (Settings > Start with Windows).
 Type: files; Name: "{userstartup}\Desk Cat.lnk"

@@ -1,4 +1,7 @@
 ## What's new in Desk Cat
+- **Fixed: Update now didn't install.** It said "Updating", but the installer never started, so the old
+  version came back. Updates now install and restart the cat. If you're on 1.1.2 or 1.1.3, install this version once
+  with the Download button on GitHub; after that, updates work from inside the app.
 - **Chat with your cat.** Double-click the cat and a chat window opens over its head. Ask anything; the cat
   types along while it thinks. Desk Cat uses an AI app that's already on your PC: Claude Code (your own
   sign-in) or a local model in Ollama, LM Studio or Jan. Connect one in Settings → AI. Chats aren't saved.

@@ -29,6 +29,8 @@ MAX_NOTES = 4000
 ALLOWED_HOSTS = ("github.com", "api.github.com", "objects.githubusercontent.com",
                  "release-assets.githubusercontent.com")
 INSTALL_ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"]
+WAIT_ARG = "/DESKCATWAIT"
+LOG_NAME = "DeskCat-update.log"
 CREATE_NO_WINDOW = 0x08000000
 
 
@@ -190,7 +192,8 @@ class Updater:
 
     def _install_worker(self):
         rel = self.release
-        dest = os.path.join(self._tempdir, "DeskCat-Setup-%s.exe" % rel["latest"])
+        safe = re.sub(r"[^0-9A-Za-z.\-]", "", rel["latest"])[:32] or "new"     # the tag only names a temp file
+        dest = os.path.join(self._tempdir, "DeskCat-Setup-%s.exe" % safe)
         try:
             got = self._download(rel["url"], dest, rel["size"], lambda f: self._set(progress=f))
             if got.lower() != rel["sha256"]:
@@ -214,12 +217,20 @@ class Updater:
         return False
 
 
-def launch_installer(path):
-    """Run the installer a moment after we exit: the setup checks the single-instance mutex at start, and
-    this process still holds it until it quits. The short ping-based delay lets Desk Cat exit first."""
-    cmd = 'ping -n 3 127.0.0.1 >nul & "%s" %s' % (path, " ".join(INSTALL_ARGS))
-    subprocess.Popen(["cmd.exe", "/c", cmd], creationflags=CREATE_NO_WINDOW, close_fds=True,
-                     cwd=os.path.dirname(path) or None)
+def install_argv(path):
+    """The installer's command line. /DESKCATWAIT makes the setup wait (up to 30 s, installer.iss) until this
+    app has quit and released its single-instance mutex; /LOG leaves %TEMP%\\DeskCat-update.log behind."""
+    log = os.path.join(os.path.dirname(path) or tempfile.gettempdir(), LOG_NAME)
+    return [path] + INSTALL_ARGS + [WAIT_ARG, "/LOG=" + log]
+
+
+def launch_installer(path, extra=()):
+    """Start the verified installer directly: no shell, so no quoting to get wrong. (v1.1.2 and v1.1.3 went
+    through `cmd /c "... \\"path\\" ..."`; cmd.exe doesn't understand \\" and the setup never started.)
+    Returns the Popen. The app quits right after; the setup waits for that, installs, and restarts the cat."""
+    from .ai import popen                       # no console window, no inherited PyInstaller DLL directory
+    return popen(install_argv(path) + list(extra), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                 stderr=subprocess.DEVNULL, close_fds=True, cwd=os.path.dirname(path) or None)
 
 
 def is_supported():

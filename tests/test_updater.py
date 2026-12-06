@@ -142,5 +142,38 @@ class AppWiring(unittest.TestCase):
             helpers.close_app(app)
 
 
+class RealLaunch(unittest.TestCase):
+    """launch_installer really starts the program, with its arguments intact, from a folder with spaces.
+    (v1.1.2/v1.1.3 built a cmd.exe line whose \\" quoting cmd can't read: the setup never started.)"""
+
+    def test_installer_actually_starts(self):
+        d = os.path.join(tempfile.mkdtemp(), "dir with spaces & more")
+        os.makedirs(d)
+        fake = os.path.join(d, "fake setup.cmd")
+        with open(fake, "w") as f:
+            f.write('@echo off\r\necho %* > "%~dp0ran.txt"\r\n')
+        p = updater.launch_installer(fake)
+        p.wait(30)
+        ran = os.path.join(d, "ran.txt")
+        self.assertTrue(os.path.exists(ran), "the installer was not started")
+        args = open(ran).read()
+        for a in updater.INSTALL_ARGS + [updater.WAIT_ARG, "/LOG="]:
+            self.assertIn(a, args)
+
+    def test_argv_shape(self):
+        argv = updater.install_argv(r"C:\t\DeskCat-Setup-1.2.0.exe")
+        self.assertEqual(argv[0], r"C:\t\DeskCat-Setup-1.2.0.exe")
+        self.assertIn("/DESKCATWAIT", argv)
+        self.assertIn(r"/LOG=C:\t\DeskCat-update.log", argv)
+
+    def test_odd_tag_cannot_shape_the_file_name(self):
+        u = updater.Updater("1.0.0", True, lambda: None, fetch=lambda: release(tag='v9.9.9" & calc'),
+                            fetch_file=lambda url, dest, size, cb: open(dest, "wb").write(PAYLOAD) and SHA,
+                            launcher=lambda p: None, tempdir=tempfile.mkdtemp(), thread=False)
+        u.check()
+        u.install()
+        self.assertEqual(os.path.basename(u.installer), "DeskCat-Setup-9.9.9calc.exe")
+
+
 if __name__ == "__main__":
     unittest.main()

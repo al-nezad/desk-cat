@@ -122,6 +122,5 @@ update_notified, update_skipped, ai_provider (`""` | an `ai.PROVIDER_IDS` id), a
   asked to run whoami / read / write files it could not (init event: no tools, no MCP servers; no tool_use or
   hook events). Ollama / LM Studio / Jan are tested only against a fake OpenAI-compatible server. Emoji in
   replies are dropped for display (Nunito has none; Copy keeps them).
-  Microsoft Store Python cannot see `%APPDATA%
-pm` (its AppData is virtualized), so from source Claude Code is
+  Microsoft Store Python cannot see `%APPDATA%\npm` (its AppData is virtualized), so from source Claude Code is
   found only if `claude.exe` is on PATH; the installed exe sees it normally.

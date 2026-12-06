@@ -38,6 +38,40 @@ def wait_for(cond, secs=60):
     return cond()
 
 
+HOLDER = ("import ctypes, sys, time; h = ctypes.windll.kernel32.CreateMutexW(None, False, 'DeskCat.SingleInstance'); "
+          "print('held', flush=True); time.sleep(float(sys.argv[1]))")
+
+
+def in_app_update(setup, hold_s=5.0):
+    """The in-app update path, as the app runs it: the cat still holds its mutex when it starts the installer
+    through updater.launch_installer (then it quits). The setup must wait for the mutex, then install."""
+    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    from deskcat import updater
+    problems = []
+    os.remove(EXE)                                         # proof that the update really writes the program
+    holder = subprocess.Popen([sys.executable, "-c", HOLDER, str(hold_s)], stdout=subprocess.PIPE, text=True)
+    holder.stdout.readline()                               # "held": the mutex exists now
+    t0 = time.time()
+    p = updater.launch_installer(setup, extra=["/NORELAUNCH"])
+    rc = p.wait(180)
+    took = time.time() - t0
+    holder.wait(30)
+    log = os.path.join(os.path.dirname(setup), updater.LOG_NAME)
+    text = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
+    print("in-app update: exit %d after %.1f s (mutex held %.0f s); log %s" % (rc, took, hold_s,
+                                                                               "found" if text else "MISSING"))
+    for label, ok in (("update exit code 0", rc == 0),
+                      ("update waited for the running cat", took >= hold_s - 1.0),
+                      ("update installed the program", os.path.isfile(EXE)),
+                      ("update log says it waited", "DeskCat: waited" in text)):
+        print(("ok   " if ok else "MISS ") + label)
+        if not ok:
+            problems.append(label)
+    if problems and text:
+        print(text[-3000:])
+    return problems
+
+
 def main(setup):
     problems = []
     log = os.path.join(os.environ.get("TEMP", "."), "deskcat_setup.log")
@@ -55,6 +89,9 @@ def main(setup):
         if not ok:
             problems.append("missing after install: " + label)
     print("uninstall entry:", entry)
+    if entry:
+        problems += in_app_update(setup)
+        entry = uninstall_entry() or entry
     if entry:
         unins = entry["UninstallString"].strip('"')
         subprocess.run([unins, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=300)

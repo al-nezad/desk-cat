@@ -36,8 +36,11 @@ with a transparent background, and reacts to the user's real input:
 - **Tray icon** (cat head in the current coat) and a **styled right-click popup** (on the cat or the tray):
   Open settings…, Hide cat / Show cat, Pause reactions, Move to bottom-right, Quit.
 - **Updates:** Settings → Updates (orange "!" when a new version exists, tray notification once per
-  version): Update now downloads `DeskCat-Setup.exe`, verifies its sha256, runs it silently and the installer
-  restarts the cat. Source checkouts see the news but update with git. Release notes come from `RELEASE_NOTES.md`.
+  version): Update now downloads `DeskCat-Setup.exe` into `%LOCALAPPDATA%\DeskCat\cache`, verifies its sha256 and
+  starts it directly (no shell) with `/DESKCATWAIT` (setup waits up to 30 s for the cat's mutex) and
+  `/LOG=<cache>\DeskCat-update.log`; the cat quits, setup overwrites the program in place and restarts the cat, which
+  deletes the cached installer 30 s after start (also old `%TEMP%\DeskCat-Setup-*.exe`). v1.1.2/v1.1.3 could not
+  start the installer (cmd.exe quoting), so users on those versions must install once by hand. Source checkouts see the news but update with git. Release notes come from `RELEASE_NOTES.md`.
 - **Hide / pause:** "Hide cat for 1 hour" (persisted wall-clock deadline), "Hide cat" from the popup
   (until shown; without a tray icon it becomes a 1-hour hide), "Pause reactions" (persisted; the cat
   still naps; drag, popup and click-to-pet still work).

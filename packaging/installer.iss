@@ -51,6 +51,8 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 Name: "startup"; Description: "Start Desk Cat when I sign in to Windows"; GroupDescription: "Startup:"; Flags: unchecked
 
 [Files]
+; Updates overwrite the old program in place (ignoreversion: always replaced, never kept as "newer"). There is no
+; separate uninstall step, so shortcuts, "Start with Windows" and the settings in %APPDATA%\DeskCat stay.
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "DeskCat.exe"; Flags: ignoreversion
 
 [Icons]

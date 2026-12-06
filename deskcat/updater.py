@@ -31,6 +31,32 @@ ALLOWED_HOSTS = ("github.com", "api.github.com", "objects.githubusercontent.com"
 INSTALL_ARGS = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER"]
 WAIT_ARG = "/DESKCATWAIT"
 LOG_NAME = "DeskCat-update.log"
+SETUP_GLOB_PREFIX, SETUP_GLOB_SUFFIX = "DeskCat-Setup-", ".exe"
+
+
+def cache_dir():
+    """Where "Update now" downloads the installer: %LOCALAPPDATA%/DeskCat/cache (created on demand)."""
+    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    return os.path.join(base, "DeskCat", "cache")
+
+
+def clean_cache(dirs=None):
+    """Delete downloaded installers left from earlier updates (run at start, after the update is done).
+    Also clears the %TEMP% leftovers of v1.1.2 / v1.1.3. Files still in use are skipped. Returns the count."""
+    n = 0
+    for d in dirs if dirs is not None else (cache_dir(), tempfile.gettempdir()):
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for name in names:
+            if name.startswith(SETUP_GLOB_PREFIX) and name.endswith(SETUP_GLOB_SUFFIX):
+                try:
+                    os.remove(os.path.join(d, name))
+                    n += 1
+                except OSError:
+                    pass                                  # still running / locked: next start
+    return n
 CREATE_NO_WINDOW = 0x08000000
 
 
@@ -116,7 +142,7 @@ class Updater:
         self.on_change = on_change
         self._fetch, self._download, self._clock = fetch, fetch_file, clock
         self._launcher = launcher or launch_installer
-        self._tempdir = tempdir or tempfile.gettempdir()
+        self._tempdir = tempdir                       # None: cache_dir(), created when an update downloads
         self._thread = thread
         self._lock = threading.Lock()
         self._busy = False
@@ -193,8 +219,11 @@ class Updater:
     def _install_worker(self):
         rel = self.release
         safe = re.sub(r"[^0-9A-Za-z.\-]", "", rel["latest"])[:32] or "new"     # the tag only names a temp file
-        dest = os.path.join(self._tempdir, "DeskCat-Setup-%s.exe" % safe)
+        folder = self._tempdir or cache_dir()
+        dest = os.path.join(folder, SETUP_GLOB_PREFIX + safe + SETUP_GLOB_SUFFIX)
         try:
+            os.makedirs(folder, exist_ok=True)
+            clean_cache([folder])                         # an older, unfinished download
             got = self._download(rel["url"], dest, rel["size"], lambda f: self._set(progress=f))
             if got.lower() != rel["sha256"]:
                 try:

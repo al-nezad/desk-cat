@@ -21,6 +21,7 @@ HIDE_CHECK_S = 1.0                     # while hidden: how often the timed hide 
 SAVE_DEBOUNCE_MS = 400                 # nap slider: save once it stops moving
 UPDATE_FIRST_CHECK_MS = 60_000         # automatic update check: a minute after start, then hourly 'is it due?'
 UPDATE_POLL_MS = 3_600_000
+CACHE_CLEAN_MS = 30_000                # after an update: delete the downloaded installer once it has finished
 AI_RESCAN_S = 5.0                      # Settings → AI looks for AI apps again when opened, at most this often
 
 
@@ -121,6 +122,7 @@ class DeskCat:
                 self.watcher = None
         self._apply_hidden(time.time())
         self._update_job = self.root.after(UPDATE_FIRST_CHECK_MS, self._auto_update_check)
+        self.root.after(CACHE_CLEAN_MS, self._clean_update_cache)
         if self.cfg.get("first_run"):
             self.set_settings(first_run=False)
             self.open_settings()
@@ -270,6 +272,14 @@ class DeskCat:
 
     def install_update(self):
         self.updater.install()
+
+    def _clean_update_cache(self):
+        if self.updater.snapshot()["state"] in ("downloading", "installing"):
+            return                                        # an update is under way right now
+        try:
+            updater.clean_cache()
+        except Exception as ex:
+            print("update cache cleanup:", type(ex).__name__, file=sys.stderr)
 
     def _auto_update_check(self):
         """Hourly: run the daily automatic check when it is due (and the user hasn't turned it off)."""

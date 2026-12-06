@@ -142,6 +142,39 @@ class AppWiring(unittest.TestCase):
             helpers.close_app(app)
 
 
+class Cache(unittest.TestCase):
+    def test_default_download_goes_to_cache_folder(self):
+        u = updater.Updater("1.0.0", True, lambda: None, fetch=lambda: release(),
+                            fetch_file=lambda url, dest, size, cb: open(dest, "wb").write(PAYLOAD) and SHA,
+                            launcher=lambda p: None, thread=False)
+        u.check()
+        u.install()
+        try:
+            self.assertEqual(os.path.dirname(u.installer), updater.cache_dir())
+            self.assertTrue(updater.cache_dir().startswith(os.environ["LOCALAPPDATA"]))   # isolated by helpers
+            self.assertIn(os.path.join("DeskCat", "cache"), updater.cache_dir())
+        finally:
+            updater.clean_cache([updater.cache_dir()])
+
+    def test_clean_cache_removes_only_installers(self):
+        d = tempfile.mkdtemp()
+        for name in ("DeskCat-Setup-1.1.3.exe", "DeskCat-Setup-1.2.0.exe", "DeskCat-update.log", "other.exe"):
+            open(os.path.join(d, name), "wb").close()
+        self.assertEqual(updater.clean_cache([d]), 2)
+        self.assertEqual(sorted(os.listdir(d)), ["DeskCat-update.log", "other.exe"])
+        self.assertEqual(updater.clean_cache([os.path.join(d, "missing")]), 0)
+
+    def test_old_download_cleared_before_new_one(self):
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "DeskCat-Setup-1.1.9.exe"), "wb").close()
+        u = updater.Updater("1.0.0", True, lambda: None, fetch=lambda: release(),
+                            fetch_file=lambda url, dest, size, cb: open(dest, "wb").write(PAYLOAD) and SHA,
+                            launcher=lambda p: None, tempdir=d, thread=False)
+        u.check()
+        u.install()
+        self.assertEqual(os.listdir(d), ["DeskCat-Setup-1.2.0.exe"])
+
+
 class RealLaunch(unittest.TestCase):
     """launch_installer really starts the program, with its arguments intact, from a folder with spaces.
     (v1.1.2/v1.1.3 built a cmd.exe line whose \\" quoting cmd can't read: the setup never started.)"""

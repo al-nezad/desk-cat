@@ -48,22 +48,30 @@ def in_app_update(setup, hold_s=5.0):
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     from deskcat import updater
     problems = []
-    os.remove(EXE)                                         # proof that the update really writes the program
+    import shutil
+    before = os.path.getmtime(EXE)
+    time.sleep(1.1)
+    cache = updater.cache_dir()                            # as the app does: the download sits in the cache
+    os.makedirs(cache, exist_ok=True)
+    cached = os.path.join(cache, "DeskCat-Setup-9.9.9.exe")
+    shutil.copyfile(setup, cached)
     holder = subprocess.Popen([sys.executable, "-c", HOLDER, str(hold_s)], stdout=subprocess.PIPE, text=True)
     holder.stdout.readline()                               # "held": the mutex exists now
     t0 = time.time()
-    p = updater.launch_installer(setup, extra=["/NORELAUNCH"])
+    p = updater.launch_installer(cached, extra=["/NORELAUNCH"])
     rc = p.wait(180)
     took = time.time() - t0
     holder.wait(30)
-    log = os.path.join(os.path.dirname(setup), updater.LOG_NAME)
+    removed = updater.clean_cache([cache])                 # what the restarted app does 30 s after start
+    log = os.path.join(cache, updater.LOG_NAME)
     text = open(log, encoding="utf-8", errors="replace").read() if os.path.exists(log) else ""
     print("in-app update: exit %d after %.1f s (mutex held %.0f s); log %s" % (rc, took, hold_s,
                                                                                "found" if text else "MISSING"))
     for label, ok in (("update exit code 0", rc == 0),
                       ("update waited for the running cat", took >= hold_s - 1.0),
-                      ("update installed the program", os.path.isfile(EXE)),
-                      ("update log says it waited", "DeskCat: waited" in text)):
+                      ("update replaced the program", os.path.isfile(EXE) and os.path.getmtime(EXE) > before),
+                      ("update log says it waited", "DeskCat: waited" in text),
+                      ("cache cleaned after the update", removed == 1 and not os.path.exists(cached))):
         print(("ok   " if ok else "MISS ") + label)
         if not ok:
             problems.append(label)

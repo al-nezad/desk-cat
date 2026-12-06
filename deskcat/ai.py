@@ -97,6 +97,9 @@ def _subprocess_env():
     for k in list(env):
         if k == "CLAUDECODE" or k.startswith("CLAUDE_CODE_"):   # we are not a nested Claude Code session
             env.pop(k, None)
+        elif k.startswith("_PYI_") or k == "_MEIPASS2":           # PyInstaller's own: a frozen child (the
+            env.pop(k, None)                                      # restarted cat) would look for our temp dir
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     return env
 
 
@@ -193,12 +196,27 @@ def find_claude(which=shutil.which, exists=os.path.isfile):
         cands.append(os.path.join(os.path.dirname(hit), "node_modules", "@anthropic-ai", "claude-code", "bin",
                                   "claude.exe"))
     cands.append(os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe"))   # native installer
-    cands.append(os.path.join(os.environ.get("APPDATA", ""), "npm", "node_modules", "@anthropic-ai", "claude-code",
-                              "bin", "claude.exe"))
+    cands.append(os.path.join(os.environ.get("APPDATA", ""), "npm", "node_modules", *CLAUDE_NPM_EXE))
+    cands += packaged_npm_claude()
     for c in cands:
         if c and exists(c):
             return c
     return hit
+
+
+CLAUDE_NPM_EXE = ("@anthropic-ai", "claude-code", "bin", "claude.exe")
+
+
+def packaged_npm_claude(glob=None):
+    """claude.exe installed with `npm i -g` from inside a packaged (MSIX) app's terminal, e.g. the Claude
+    desktop app or Microsoft Store Python: Windows keeps that npm folder in the app's private
+    %LOCALAPPDATA%\\Packages\\<app>\\LocalCache\\Roaming\\npm, so it is invisible at %APPDATA%\\npm."""
+    import glob as _glob
+    base = os.environ.get("LOCALAPPDATA", "")
+    if not base:
+        return []
+    pattern = os.path.join(base, "Packages", "*", "LocalCache", "Roaming", "npm", "node_modules", *CLAUDE_NPM_EXE)
+    return sorted((glob or _glob.glob)(pattern))
 
 
 def claude_chat_argv(exe, system):

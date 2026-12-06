@@ -73,10 +73,17 @@ begin
   Result := Pos('/NORELAUNCH', UpperCase(GetCmdTail)) > 0;
 end;
 
+function SetEnvironmentVariable(lpName, lpValue: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
 function InitializeSetup(): Boolean;
 var
   i: Integer;
 begin
+  { A running cat (a PyInstaller one-file app) that starts this setup passes on its _PYI_* variables; the cat
+    restarted below would then look for the old cat's deleted temp folder ("Failed to load Python DLL").
+    This tells the restarted cat's launcher to ignore them. }
+  SetEnvironmentVariable('PYINSTALLER_RESET_ENVIRONMENT', '1');
   { In-app update: the running cat starts this setup with /DESKCATWAIT and then quits. Wait (up to 30 s) until
     it has let go of its single-instance mutex, so a silent update never meets the "Desk Cat is running" check. }
   if Pos('/DESKCATWAIT', UpperCase(GetCmdTail)) > 0 then

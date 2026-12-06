@@ -79,6 +79,58 @@ def in_app_update(setup, hold_s=5.0):
     return problems
 
 
+LAUNCHER = '''import subprocess, sys
+# Like Desk Cat 1.1.5/1.1.6: a one-file app starting the installer with its own (_PYI_*) environment, then quitting.
+subprocess.Popen([sys.argv[1], "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DESKCATWAIT",
+                  "/LOG=" + sys.argv[2]])
+'''
+
+
+def deskcat_pids():
+    out = subprocess.run(["tasklist", "/fo", "csv", "/nh", "/fi", "IMAGENAME eq DeskCat.exe"], capture_output=True,
+                         text=True).stdout
+    return [int(l.split(",")[1].strip('"')) for l in out.splitlines() if l.startswith('"')]
+
+
+def relaunch_from_frozen_app(setup):
+    """The cat restarted by the installer must really run, even when the installer was started by a frozen
+    (PyInstaller one-file) app whose _PYI_* variables it inherited. Before the fix the restarted cat died with
+    'Failed to load Python DLL ...\\_MEIxxxx\\python313.dll'."""
+    work = os.path.join(os.environ.get("TEMP", "."), "deskcat_launcher")
+    os.makedirs(work, exist_ok=True)
+    src = os.path.join(work, "launcher.py")
+    with open(src, "w") as f:
+        f.write(LAUNCHER)
+    b = subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--onefile", "--name", "launcher",
+                        "--distpath", work, "--workpath", os.path.join(work, "build"), "--specpath", work, src],
+                       capture_output=True, text=True, timeout=600)
+    exe = os.path.join(work, "launcher.exe")
+    if b.returncode != 0 or not os.path.isfile(exe):
+        print(b.stdout[-2000:], b.stderr[-2000:])
+        return ["could not build the frozen launcher"]
+    log = os.path.join(work, "relaunch.log")
+    # Run it as the installed DeskCat.exe: PyInstaller only reuses inherited _PYI_* variables when the restarted
+    # program is the same exe (_PYI_ARCHIVE_FILE), which is exactly the in-app update case.
+    import shutil
+    shutil.copyfile(exe, EXE)
+    subprocess.run([EXE, setup, log], timeout=60)          # starts the setup and quits (its _MEI dir is removed)
+    done = wait_for(lambda: os.path.exists(log) and "Installation process succeeded"
+                    in open(log, encoding="utf-8", errors="replace").read(), 120)
+    time.sleep(12)                                         # the restarted cat: bootloader + Python child
+    pids = deskcat_pids()
+    print("relaunch after update from a frozen app: setup done %s, DeskCat processes %d" % (done, len(pids)))
+    problems = []
+    for label, ok in (("relaunch: setup finished", done),
+                      ("relaunch: the restarted cat runs (2 processes, no 'Failed to load Python DLL')",
+                       len(pids) >= 2)):
+        print(("ok   " if ok else "MISS ") + label)
+        if not ok:
+            problems.append(label)
+    subprocess.run(["taskkill", "/f", "/im", "DeskCat.exe"], capture_output=True)
+    wait_for(lambda: not deskcat_pids(), 20)
+    return problems
+
+
 def main(setup):
     problems = []
     log = os.path.join(os.environ.get("TEMP", "."), "deskcat_setup.log")
@@ -98,6 +150,7 @@ def main(setup):
     print("uninstall entry:", entry)
     if entry:
         problems += in_app_update(setup)
+        problems += relaunch_from_frozen_app(setup)
         entry = uninstall_entry() or entry
     if entry:
         unins = entry["UninstallString"].strip('"')

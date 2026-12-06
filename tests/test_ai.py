@@ -71,6 +71,32 @@ class ClaudeArgv(unittest.TestCase):
         self.assertEqual(ai.find_claude(lambda n: shim, lambda p: False), shim)
         self.assertIsNone(ai.find_claude(lambda n: None, lambda p: False))
 
+    def test_find_claude_in_packaged_app_npm(self):
+        # npm -g run from the Claude desktop app's terminal lands in the app's private LocalCache
+        pkg = os.path.join(os.environ["LOCALAPPDATA"], "Packages", "AnthropicPBC.Claude_x", "LocalCache", "Roaming",
+                           "npm", "node_modules", "@anthropic-ai", "claude-code", "bin")
+        os.makedirs(pkg, exist_ok=True)
+        exe = os.path.join(pkg, "claude.exe")
+        open(exe, "wb").close()
+        try:
+            self.assertEqual(ai.packaged_npm_claude(), [exe])
+            self.assertEqual(ai.find_claude(lambda n: None), exe)               # not on PATH, not in %APPDATA%\npm
+        finally:
+            os.remove(exe)
+
+    def test_subprocess_env_drops_pyinstaller_vars(self):
+        old = dict(os.environ)
+        os.environ.update(_PYI_APPLICATION_HOME_DIR=r"C:\T\_MEI1", _PYI_ARCHIVE_FILE=r"C:\x\DeskCat.exe",
+                          _PYI_PARENT_PROCESS_LEVEL="1", CLAUDECODE="1")
+        try:
+            env = ai._subprocess_env()
+            self.assertFalse([k for k in env if k.startswith("_PYI_")])
+            self.assertNotIn("CLAUDECODE", env)
+            self.assertEqual(env["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+        finally:
+            os.environ.clear()
+            os.environ.update(old)
+
     def test_status_parse(self):
         self.assertFalse(ai.parse_claude_status('{"loggedIn": false, "authMethod": "none"}'))
         self.assertTrue(ai.parse_claude_status('{"loggedIn": true}'))

@@ -1,4 +1,8 @@
 ## What's new in Desk Cat
+- **Fixed: Claude Code showed "Not found"** when it had been installed from the Claude app's own terminal.
+  Desk Cat now finds it there too.
+- **Fixed: the cat didn't come back after an update** (an "Error: Failed to load Python DLL" box instead). The
+  update installs and the cat restarts by itself.
 - **Fixed: Update now didn't install.** It said "Updating", but the installer never started, so the old
   version came back. Updates now install and restart the cat. If you're on 1.1.2 or 1.1.3, install this version once
   with the Download button on GitHub; after that, updates work from inside the app.

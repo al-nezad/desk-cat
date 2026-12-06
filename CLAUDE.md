@@ -17,7 +17,9 @@ with a transparent background, and reacts to the user's real input:
   of the screen; it follows the cat after a drag. Answers come from an AI app already installed, connected in
   Settings → AI (`ai.py`): Claude Code (`claude.exe -p --restricted --tools "" --strict-mcp-config
   --setting-sources "" --no-session-persistence`, user text on stdin only, empty temp cwd, no shell) or a local
-  OpenAI-compatible server on 127.0.0.1 (Ollama 11434, LM Studio 1234, Jan 1337). Gemini CLI and Codex CLI are
+  OpenAI-compatible server on 127.0.0.1 (Ollama 11434, LM Studio 1234, Jan 1337). `find_claude` checks PATH, the npm
+  shim's `claude.exe`, `~\.local\bin`, `%APPDATA%\npm` and `%LOCALAPPDATA%\Packages\*\LocalCache\Roaming\npm` (an
+  `npm i -g` from the Claude desktop app's terminal lands there, invisible elsewhere). Gemini CLI and Codex CLI are
   detected but shown "not supported yet": neither documents a way to switch off every tool. While the AI writes,
   the cat taps its paws (no letters; not while paused/hidden). Chats live in memory only (New chat / quit clears).
 - **Napping:** after `nap_after` seconds (15–300, default 45) without input the cat sleeps (closed eyes,
@@ -40,7 +42,13 @@ with a transparent background, and reacts to the user's real input:
   starts it directly (no shell) with `/DESKCATWAIT` (setup waits up to 30 s for the cat's mutex) and
   `/LOG=<cache>\DeskCat-update.log`; the cat quits, setup overwrites the program in place and restarts the cat, which
   deletes the cached installer 30 s after start (also old `%TEMP%\DeskCat-Setup-*.exe`). v1.1.2/v1.1.3 could not
-  start the installer (cmd.exe quoting), so users on those versions must install once by hand. Source checkouts see the news but update with git. Release notes come from `RELEASE_NOTES.md`.
+  start the installer (cmd.exe quoting), so users on those versions must install once by hand. The restarted cat
+  must not inherit the old cat's PyInstaller variables (`_PYI_*`: same exe path ⇒ its bootloader reuses the old,
+  deleted `_MEI` folder ⇒ "Failed to load Python DLL"): `installer.iss` sets `PYINSTALLER_RESET_ENVIRONMENT=1` in
+  `InitializeSetup`, and `ai._subprocess_env()` (used by `ai.popen`, which the updater uses) strips `_PYI_*` and
+  sets it too. Verified end to end on this PC: 1.1.5 → 1.1.6 → 1.1.7 → 1.1.8 from the app. Source checkouts see
+  the news but update with git. Release notes come from `RELEASE_NOTES.md`; the "What's new" box joins
+  hard-wrapped lines into paragraphs (`ui_widgets.unwrap`).
 - **Hide / pause:** "Hide cat for 1 hour" (persisted wall-clock deadline), "Hide cat" from the popup
   (until shown; without a tray icon it becomes a 1-hour hide), "Pause reactions" (persisted; the cat
   still naps; drag, popup and click-to-pet still work).
@@ -76,7 +84,7 @@ with a transparent background, and reacts to the user's real input:
 | `deskcat/ai.py`, `deskcat/ui_chat.py` | AI chat: provider detection (`detect_one`), `Assistant` (scan, connect, send on a worker thread, cancel), the chat window and its placement (`place`). |
 | `deskcat/config.py` | Settings schema v2: validation per key (bad values → defaults, never crash), BOM tolerant, corrupt file kept as `.bad-*`, atomic save with retry, stale temp cleanup. |
 | `deskcat/startup.py`, `paths.py` | Start-with-Windows shortcut (known-folder path, full System32 PowerShell, async); resource paths (`sys._MEIPASS`). |
-| `tests/` | 514 unit/integration tests incl. golden-frame manifest (308 frames), v1.0.2 behaviour traces. |
+| `tests/` | 517 unit/integration tests incl. golden-frame manifest (308 frames), v1.0.2 behaviour traces. |
 | `.github/workflows/` | `release.yml` (push to `main` → tests → exe/dmg/deb → GitHub release), `tests.yml` (dev branches). |
 
 Threading rules: only the Tk thread touches tkinter. Background threads (frame timer, raw input) wake it
@@ -101,7 +109,9 @@ update_notified, update_skipped, ai_provider (`""` | an `ai.PROVIDER_IDS` id), a
   exe manifest / DPI awareness), Inno Setup installer + `packaging/test_installer.py` (silent install, check
   shortcuts and the Apps entry; then the in-app update path: a helper holds the `DeskCat.SingleInstance` mutex for
   5 s while `updater.launch_installer` runs the setup from the cache folder, which must wait, reinstall the deleted
-  program, log "DeskCat: waited" and leave the cache empty after `clean_cache`; silent uninstall), then the
+  program, log "DeskCat: waited" and leave the cache empty after `clean_cache`; then a frozen one-file launcher
+  copied to the installed `DeskCat.exe` path starts the setup and quits, and the restarted cat must run with 2
+  processes, i.e. no "Failed to load Python DLL"; silent uninstall), then the
   release. Only the release job has a write token. A push to `main` publishes to every installed cat (they update
   themselves), so push only when a release is intended; a failing build publishes nothing.
 - Inno Setup keeps the source file's timestamp on installed files: check "was it written" by deleting it first,
@@ -142,6 +152,8 @@ update_notified, update_skipped, ai_provider (`""` | an `ai.PROVIDER_IDS` id), a
 - AI chat: Claude Code was tested live (2026-12-06, CLI 2.1.310, built exe): replies in ~3 s, history works, and
   asked to run whoami / read / write files it could not (init event: no tools, no MCP servers; no tool_use or
   hook events). Ollama / LM Studio / Jan are tested only against a fake OpenAI-compatible server. Emoji in
-  replies are dropped for display (Nunito has none; Copy keeps them).
+  replies are dropped for display and arrows become `->` / `>` (Nunito has neither; Copy keeps the original).
+- `frame_timer` robustness test (`test_throwing_frame_still_advances_deadline`) can fail once under heavy load
+  (e.g. PyInstaller builds running); it passes on rerun.
   Microsoft Store Python cannot see `%APPDATA%\npm` (its AppData is virtualized), so from source Claude Code is
   found only if `claude.exe` is on PATH; the installed exe sees it normally.
